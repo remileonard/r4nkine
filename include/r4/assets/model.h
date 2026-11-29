@@ -38,7 +38,10 @@ enum class AlphaMode {
     NONE,
     MASK,
     BLEND,
-    ADDITIVE
+    ADDITIVE,
+    // 2 x the color x what is drawn under it: a grey of 0.5 changes nothing; the alpha, the fade and the fog bring the color to
+    // this grey (a detail texture on a terrain, waves on water). Drawn after the opaque items, without depth writes.
+    MULTIPLY
 };
 
 struct Material {
@@ -97,6 +100,11 @@ struct Material {
     // (metallic 1) has no diffuse light: its color is its reflection and its highlight. roughness < 0: Phong only.
     float metallic = 0;
     float roughness = -1;
+    // the texture coordinates move by uvScroll each second (the time of the environment)
+    Vec2 uvScroll{0, 0};
+    // fadeEnd > fadeStart: the alpha goes from 1 at fadeStart to 0 at fadeEnd, distances from the eye
+    float fadeStart = 0;
+    float fadeEnd = 0;
 };
 
 enum class Primitive {

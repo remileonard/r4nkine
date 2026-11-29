@@ -126,7 +126,9 @@ enum class BlendMode {
     NONE,
     ALPHA,
     ADDITIVE,
-    PREMULTIPLIED
+    PREMULTIPLIED,
+    // 2 x the color x the destination (DST_COLOR, SRC_COLOR): a grey of 0.5 leaves the destination
+    MODULATE
 };
 enum class CompareOp {
     NEVER,

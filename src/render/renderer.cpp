@@ -56,6 +56,8 @@ struct MaterialBlock {
     float animation[4]; // frames, frames per second, out of the fog
     float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none)
     float pbr2[4];      // metallic-roughness texture (1: there), strength of the occlusion texture (0: none)
+    float effect[4];    // uv scroll by second (u, v), distances of the fade (start, end)
+    float effect2[4];   // multiply (1)
 };
 
 // the matrix of a placement in the vertex shader, as Instancer::matrixOf, grown by drawUp.w
@@ -118,6 +120,8 @@ layout(std140) uniform Material {
     vec4 animation;
     vec4 pbr;
     vec4 pbr2;
+    vec4 effect;
+    vec4 effect2;
 };
 out vec3 vNormal;
 out vec3 vPosition;
@@ -183,6 +187,8 @@ layout(std140) uniform Material {
     vec4 animation;
     vec4 pbr;
     vec4 pbr2;
+    vec4 effect;
+    vec4 effect2;
 };
 uniform sampler2D diffuseMap;
 uniform sampler2DShadow shadowMap;
@@ -311,7 +317,7 @@ void main() {
     faceDirection = cross(dFdx(vPosition), dFdy(vPosition));
     float shadow = shadowFactor();
     vec4 base = diffuse;
-    vec2 uv = vUV;
+    vec2 uv = vUV + time.x * effect.xy;
     if (flags2.x > 0.5) {
         vec3 u = normalize(vPosition);
         vec3 n = seenNormal();
@@ -421,7 +427,14 @@ void main() {
             base.a = mix(base.a, 1.0, max(fresnel.r, max(fresnel.g, fresnel.b)));
         }
     }
-    fragColor = vec4(fogged(color), base.a);
+    float fade = effect.w > effect.z ? 1.0 - clamp((length(vPosition) - effect.z) / (effect.w - effect.z), 0.0, 1.0) : 1.0;
+    if (effect2.x > 0.5) {
+        // multiply: 2 x the color x the destination; toward the neutral grey with the alpha, the fade and the fog
+        float f = fogParams.z > 0.5 && animation.z < 0.5 ? clamp((length(vPosition) - fogParams.x) / max(fogParams.y - fogParams.x, 1e-6), 0.0, 1.0) : 0.0;
+        fragColor = vec4(mix(vec3(0.5), color, clamp(base.a * fade * (1.0 - f), 0.0, 1.0)), 1.0);
+        return;
+    }
+    fragColor = vec4(fogged(color), base.a * fade);
 }
 )";
 
@@ -639,7 +652,8 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
     const bool discards = m.alpha == assets::AlphaMode::MASK || m.alphaTest > 0 || m.depthEqual || mat.indexTexture || !opaqueShader_;
     bool blend = m.alpha == assets::AlphaMode::BLEND;
     bool additive = m.alpha == assets::AlphaMode::ADDITIVE;
-    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u);
+    bool multiply = m.alpha == assets::AlphaMode::MULTIPLY;
+    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u);
     auto it = pipelines_.find(key);
     if (it != pipelines_.end()) {
         return it->second;
@@ -650,8 +664,8 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
     d.primitive = primitive == assets::Primitive::LINES ? gpu::Primitive::LINES : primitive == assets::Primitive::POINTS ? gpu::Primitive::POINTS : gpu::Primitive::TRIANGLES;
     bool tris = primitive == assets::Primitive::TRIANGLES;
     d.cull = m.doubleSided || wireframe_ || !tris ? gpu::CullMode::NONE : gpu::CullMode::BACK;
-    d.blend = blend ? gpu::BlendMode::ALPHA : additive ? gpu::BlendMode::ADDITIVE : gpu::BlendMode::NONE;
-    d.depthWrite = (!blend || m.blendDepthWrite) && m.depthWrite;
+    d.blend = blend ? gpu::BlendMode::ALPHA : additive ? gpu::BlendMode::ADDITIVE : multiply ? gpu::BlendMode::MODULATE : gpu::BlendMode::NONE;
+    d.depthWrite = (!blend || m.blendDepthWrite) && !multiply && m.depthWrite;
     if (m.depthEqual) {
         d.depthCompare = gpu::CompareOp::EQUAL;
     }
@@ -782,6 +796,11 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.pbr[2] = more.normal ? p.normalScale : 0.0f;
     b.pbr2[0] = more.metallicRoughness ? 1.0f : 0.0f;
     b.pbr2[1] = more.occlusion ? p.occlusionStrength : 0.0f;
+    b.effect[0] = p.uvScroll.x;
+    b.effect[1] = p.uvScroll.y;
+    b.effect[2] = p.fadeStart;
+    b.effect[3] = p.fadeEnd;
+    b.effect2[0] = p.alpha == assets::AlphaMode::MULTIPLY ? 1.0f : 0.0f;
     m->uniforms = device_.createBuffer(gpu::BufferUsage::UNIFORM, &b, sizeof b, false);
     return m;
 }
@@ -877,7 +896,7 @@ void Renderer::addBulk(const scene::Drawable &d, uint32_t first, uint32_t count,
     item.first = first;
     item.count = count;
     item.bulk = true;
-    bool behind = (mat->params.alpha == assets::AlphaMode::BLEND || mat->params.alpha == assets::AlphaMode::ADDITIVE) && mat->params.drawOrder >= 0;
+    bool behind = (mat->params.alpha == assets::AlphaMode::BLEND || mat->params.alpha == assets::AlphaMode::ADDITIVE || mat->params.alpha == assets::AlphaMode::MULTIPLY) && mat->params.drawOrder >= 0;
     (behind ? transparent_ : opaque_).push_back(item);
     stats_.drawables++;
 }
@@ -896,7 +915,7 @@ void Renderer::addItem(const scene::Drawable &d, const Mat4 &world, Vec3 eye) {
     item.order = mat->params.drawOrder;
     item.pipeline = pipelineFor(*mat, d.mesh->primitive);
     item.key = (uint64_t)item.pipeline.id << 48 | (uint64_t)(mat->id & 0xffffff) << 24 | (uint64_t)((uintptr_t)item.mesh >> 4 & 0xffffff);
-    bool behind = (mat->params.alpha == assets::AlphaMode::BLEND || mat->params.alpha == assets::AlphaMode::ADDITIVE) && mat->params.drawOrder >= 0;
+    bool behind = (mat->params.alpha == assets::AlphaMode::BLEND || mat->params.alpha == assets::AlphaMode::ADDITIVE || mat->params.alpha == assets::AlphaMode::MULTIPLY) && mat->params.drawOrder >= 0;
     (behind ? transparent_ : opaque_).push_back(item);
     stats_.drawables++;
 }
@@ -970,7 +989,7 @@ void Renderer::cullStatic(scene::Instancer &node, const Mat4 &world, Vec3 eye) {
         item.order = mat->params.drawOrder;
         item.pipeline = pipelineFor(*mat, d.mesh->primitive, true);
         item.key = (uint64_t)item.pipeline.id << 48 | (uint64_t)(mat->id & 0xffffff) << 24 | (uint64_t)((uintptr_t)item.mesh >> 4 & 0xffffff);
-        bool behind = (mat->params.alpha == assets::AlphaMode::BLEND || mat->params.alpha == assets::AlphaMode::ADDITIVE) && mat->params.drawOrder >= 0;
+        bool behind = (mat->params.alpha == assets::AlphaMode::BLEND || mat->params.alpha == assets::AlphaMode::ADDITIVE || mat->params.alpha == assets::AlphaMode::MULTIPLY) && mat->params.drawOrder >= 0;
         (behind ? transparent_ : opaque_).push_back(item);
         stats_.drawables++;
     }

@@ -201,6 +201,9 @@ Each loader is a port of the loader in legacy_opengl_demo. The loaders keep the 
 - `Unlit`: the color without change.
 - `Phong`: per-pixel Blinn-Phong with one directional light, ambient light, emission and linear fog. On a two-sided face, the normal turns to the eye, whatever the winding (two-sided lighting).
 - **Common options** (all models): vertex colors (lmcolor or color material), diffuse texture, alpha masks and blending, decals, sphere maps, no depth writes, no depth test (`depthTest`), no fog (`fog`).
+- **Multiply** (`AlphaMode::MULTIPLY`): the color is multiplied onto what is drawn under it, two times (blend `DST_COLOR`, `SRC_COLOR`). Thus, a grey of 0.5 changes nothing: a texture with a mean of 0.5 adds detail and keeps the brightness. The alpha, the fade and the fog bring the color to this grey. The items are drawn after the opaque items, with no depth writes. The GPU interface has the blend `BlendMode::MODULATE`.
+- **Scroll** (`uvScroll`): the texture coordinates move by this value each second, with the time of the environment (waves on water).
+- **Fade** (`fadeStart`, `fadeEnd`): the alpha goes from 1 at `fadeStart` to 0 at `fadeEnd`, distances from the eye.
 - `PaletteRamp`: the lighting of the 8-bit games (Strike Commander and others).
   - The intensity is `rampAmbient + rampLight × max(N·L, 0)`.
   - The red of the vertex colors gives the palette index of the face. The index and the intensity select the shade in a table of 256 colors × 32 intensities. This table is the image of the material. The loader makes it from the ramps of the palette.
