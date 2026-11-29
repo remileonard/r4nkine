@@ -772,6 +772,9 @@ public:
                 t = ONE;
             } else if (d.blend == BlendMode::PREMULTIPLIED) {
                 s = ONE;
+            } else if (d.blend == BlendMode::MODULATE) {
+                s = DST_COLOR;
+                t = SRC_COLOR;
             }
             if (blendSrc != s || blendDst != t) {
                 gl.BlendFunc(s, t);
