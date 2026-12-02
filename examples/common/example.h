@@ -31,6 +31,7 @@ struct Window {
     r4::render::Orbit orbit;
     bool quit = false;
     int frames = -1; // -frames N: quit after N frames (the tests)
+    bool escapeQuits = true; // false: the example uses Esc, and sets quit itself
 
     ~Window() {
         gui.reset();
@@ -110,7 +111,7 @@ struct Window {
             } else if (e.type == SDL_MOUSEWHEEL && mouseTaken) {
                 input.wheel += (float)e.wheel.y;
             }
-            if (e.type == SDL_QUIT || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
+            if (e.type == SDL_QUIT || (escapeQuits && e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) {
                 quit = true;
             }
             if (!sceneDrag && e.type != SDL_MOUSEWHEEL) {

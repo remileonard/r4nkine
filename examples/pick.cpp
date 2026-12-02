@@ -1,8 +1,10 @@
 // pick - the ISECT queries: a ray from the view selects a cube in a pyramid of 100 cubes. The ray goes from the eye through the
 // cross at the center of the view; a laser from the hand shows it, and a plate on the face hit shows the normal.
-// Keys: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the right button drags the view (or the arrows),
-// the left button or E selects or deselects the cube aimed at, X removes the selected cubes, R builds the pyramid again,
-// G: the ground is hit or not (the mask of the query), F1 shows or hides the panel, Esc quits.
+// The mouse: a click in the view takes the mouse, which then turns the view (a mouse or a trackpad); then the left button selects
+// or deselects the cube aimed at. Tab or Esc frees the mouse for the panel. The right button drags the view too.
+// Keys: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn the view, E selects,
+// X removes the selected cubes, R builds the pyramid again, G: the ground is hit or not (the mask of the query),
+// F1 shows or hides the panel, Esc frees the mouse, else quits.
 #include "common/example.h"
 #include "common/shapes.h"
 
@@ -160,6 +162,14 @@ int main(int argc, char **argv) {
     bool hitGround = true;
     bool showGui = true;
     bool looking = false;
+    bool captured = false; // the mouse turns the view
+    float sensitivity = 0.15f;
+    auto capture = [&](bool on) {
+        captured = on;
+        looking = false;
+        SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
+    };
+    win.escapeQuits = false;
     bool pickNow = false;
     int aimed = -1;
     int removed = 0;
@@ -193,18 +203,35 @@ int main(int argc, char **argv) {
     double queryUs = 0;
     size_t through = 0;
     while (win.poll([&](const SDL_Event &e) {
-        const bool overGui = showGui && win.gui->wantsMouse();
+        const bool overGui = !captured && showGui && win.gui->wantsMouse();
         if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT && !overGui) {
             looking = true;
         } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_RIGHT) {
             looking = false;
         } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && !overGui) {
-            pickNow = true;
-        } else if (e.type == SDL_MOUSEMOTION && looking) {
-            yaw -= e.motion.xrel * 0.25f;
-            pitch = std::clamp(pitch - e.motion.yrel * 0.25f, -85.0f, 85.0f);
+            // the first click takes the mouse, the next ones select
+            if (captured) {
+                pickNow = true;
+            } else {
+                capture(true);
+            }
+        } else if (e.type == SDL_MOUSEMOTION && (captured || looking)) {
+            yaw -= e.motion.xrel * sensitivity;
+            pitch = std::clamp(pitch - e.motion.yrel * sensitivity, -85.0f, 85.0f);
+        } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            capture(false);
         } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             switch (e.key.keysym.scancode) {
+            case SDL_SCANCODE_TAB:
+                capture(!captured);
+                break;
+            case SDL_SCANCODE_ESCAPE:
+                if (captured) {
+                    capture(false);
+                } else {
+                    win.quit = true;
+                }
+                break;
             case SDL_SCANCODE_E:
             case SDL_SCANCODE_RETURN:
                 pickNow = true;
@@ -288,8 +315,8 @@ int main(int argc, char **argv) {
         ui::Context &gui = win.beginGui();
         if (showGui) {
             gui.beginPanel("pick", {0, 0, 270, (float)win.pointHeight}, "pick (ISECT)");
-            gui.message("The ray goes from the eye through the cross.\nLeft button or E: select. Right button: look.\nW A S D, Space, C: move.\n"
-                        "X: remove the selected cubes.\nR: build again. G: the ground.");
+            gui.message("The ray goes from the eye through the cross.\nClick in the view: the mouse turns the view,\nthen the left button or E selects.\n"
+                        "Tab or Esc: the mouse for the panel.\nW A S D, Space, C: move.\nX: remove the selected cubes.\nR: build again. G: the ground.");
             int selected = 0;
             for (const Cube &c : cubes) {
                 selected += c.selected;
@@ -317,6 +344,7 @@ int main(int argc, char **argv) {
             rows.push_back({"Cubes", line});
             gui.table(rows);
             gui.slider("Ray Length", rayLength, 2, 300, "%.0f m", true);
+            gui.slider("Mouse Look", sensitivity, 0.03f, 0.6f, "%.2f deg/pixel", true);
             gui.toggle("Hit the Ground (G)", hitGround);
             gui.columns(2);
             if (gui.button("Remove (X)", selected > 0)) {
@@ -343,6 +371,8 @@ int main(int argc, char **argv) {
         gui.line(cx + 3, cy, cx + 10, cy, cross, 2);
         gui.line(cx, cy - 10, cx, cy - 3, cross, 2);
         gui.line(cx, cy + 3, cx, cy + 10, cross, 2);
+        const char *hint = captured ? "Tab or Esc: free the mouse" : "Click in the view to look with the mouse";
+        gui.text(cx - gui.textWidth(hint) * 0.5f, win.pointHeight - 28.0f, hint, ui::Color::rgb(1, 1, 1, 0.85f));
         gui.endCanvas();
         win.endGui();
 
