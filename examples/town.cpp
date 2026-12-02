@@ -1,74 +1,19 @@
 // town - a walk in the OpenFlight town of data/openflight. Usage: town [file.flt], ville_with_sky.flt by default.
 // Keys: W A S D (Z Q S D on AZERTY) or the arrows move, the left button drags the view, Shift runs, F walks or flies,
 // Space and C go up and down when flying (through the walls), R walks again from the center, F1 shows or hides the panel, Esc quits.
-// On foot, the eye follows the ground and the walls stop it: the triangles of the model are tested on the CPU.
+// On foot, the eye follows the ground and the walls stop it: ISECT queries of the graph (r4/scene/isect.h).
 #include "common/example.h"
 
 #include "r4/assets/model.h"
 #include "r4/render/renderer.h"
+#include "r4/scene/isect.h"
 #include "r4/scene/node.h"
+
+#include <chrono>
 
 #include <vector>
 
 namespace {
-
-struct Triangle {
-    r4::Vec3 a;
-    r4::Vec3 b;
-    r4::Vec3 c;
-};
-
-// the triangles of the model in the world
-void collect(const r4::assets::Model &model, int index, const r4::Mat4 &parent, std::vector<Triangle> &out) {
-    const r4::assets::Node &node = model.nodes[index];
-    r4::Mat4 world = parent * node.local;
-    for (int m : node.meshes) {
-        const r4::assets::Mesh &mesh = model.meshes[m];
-        if (mesh.primitive != r4::assets::Primitive::TRIANGLES) {
-            continue;
-        }
-        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
-            Triangle t;
-            t.a = r4::Vec3(world * r4::Vec4(mesh.vertices[mesh.indices[i]].position, 1));
-            t.b = r4::Vec3(world * r4::Vec4(mesh.vertices[mesh.indices[i + 1]].position, 1));
-            t.c = r4::Vec3(world * r4::Vec4(mesh.vertices[mesh.indices[i + 2]].position, 1));
-            out.push_back(t);
-        }
-    }
-    for (int child : node.children) {
-        collect(model, child, world, out);
-    }
-}
-
-// the distance along dir (unit) to the nearest triangle, up to reach; reach when nothing is hit (Moller-Trumbore)
-float cast(const std::vector<Triangle> &triangles, r4::Vec3 from, r4::Vec3 dir, float reach) {
-    float best = reach;
-    for (const Triangle &t : triangles) {
-        r4::Vec3 e1 = t.b - t.a;
-        r4::Vec3 e2 = t.c - t.a;
-        r4::Vec3 p = r4::cross(dir, e2);
-        float det = r4::dot(e1, p);
-        if (std::fabs(det) < 1e-9f) {
-            continue;
-        }
-        float inv = 1.0f / det;
-        r4::Vec3 s = from - t.a;
-        float u = r4::dot(s, p) * inv;
-        if (u < 0 || u > 1) {
-            continue;
-        }
-        r4::Vec3 q = r4::cross(s, e1);
-        float v = r4::dot(dir, q) * inv;
-        if (v < 0 || u + v > 1) {
-            continue;
-        }
-        float d = r4::dot(e2, q) * inv;
-        if (d > 0 && d < best) {
-            best = d;
-        }
-    }
-    return best;
-}
 
 std::string fmtPosition(r4::Vec3 p) {
     char text[64];
@@ -123,9 +68,7 @@ int main(int argc, char **argv) {
     renderer.options().shadows = true;
     auto root = r4::scene::make<r4::scene::Group>();
     root->addChild(renderer.upload(*model));
-    std::vector<Triangle> triangles;
-    collect(*model, 0, r4::Mat4(1), triangles);
-    std::printf("town: %s, %zu triangles\n", path.c_str(), triangles.size());
+    std::printf("town: %s\n", path.c_str());
 
     const float radius = 0.4f; // the body against the walls
     const float step = 0.6f;   // the steps it climbs
@@ -139,8 +82,19 @@ int main(int argc, char **argv) {
     float yaw = 0;
     float pitch = 0;
     r4::Vec3 feet = start;
+    // the distance along dir (unit) to the nearest triangle of the graph, up to reach; reach when nothing is hit
+    double isectUs = 0; // the time of the queries of the frame
+    int isectQueries = 0;
+    auto cast = [&](r4::Vec3 from, r4::Vec3 dir, float reach) {
+        auto t0 = std::chrono::steady_clock::now();
+        r4::scene::Hit hit;
+        bool found = r4::scene::intersect(*root, r4::scene::ray(from, dir, reach), hit);
+        isectUs += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+        isectQueries++;
+        return found ? hit.distance : reach;
+    };
     auto ground = [&](r4::Vec3 at, float above) {
-        float d = cast(triangles, at + r4::Vec3{0, 0, above}, {0, 0, -1}, 10000);
+        float d = cast(at + r4::Vec3{0, 0, above}, {0, 0, -1}, 10000);
         return at.z + above - d;
     };
     auto reset = [&]() {
@@ -175,6 +129,8 @@ int main(int argc, char **argv) {
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min((float)(now - last) / (float)SDL_GetPerformanceFrequency(), 0.1f);
         last = now;
+        isectUs = 0;
+        isectQueries = 0;
 
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
         if (keys[SDL_SCANCODE_LEFT]) {
@@ -221,8 +177,8 @@ int main(int argc, char **argv) {
                 r4::Vec3 dir{0, 0, 0};
                 dir[axis] = d > 0 ? 1.0f : -1.0f;
                 float reach = std::fabs(d) + radius;
-                float knee = cast(triangles, feet + r4::Vec3{0, 0, step}, dir, reach);
-                float chest = cast(triangles, feet + r4::Vec3{0, 0, eyeHeight * 0.8f}, dir, reach);
+                float knee = cast(feet + r4::Vec3{0, 0, step}, dir, reach);
+                float chest = cast(feet + r4::Vec3{0, 0, eyeHeight * 0.8f}, dir, reach);
                 if (std::min(knee, chest) >= reach) {
                     feet[axis] += d;
                 }
@@ -249,6 +205,9 @@ int main(int argc, char **argv) {
                 reset();
             }
             gui.message(fmtPosition(feet).c_str());
+            char text[64];
+            std::snprintf(text, sizeof text, "ISECT: %d queries, %.0f us", isectQueries, isectUs);
+            gui.message(text);
             gui.endPanel();
             win.endGui();
         }
