@@ -68,6 +68,15 @@ When the files of the music are not those of the synthesizer of the effects, R4M
 
 The volumes are the volume groups of `r4nkine_audio`: the music stream is in the group `GROUP_MUSIC`, all the other sources in `GROUP_EFFECTS`. The game's own volumes (`setVolume`, `engine_volume`) stay, and are multiplied by them.
 
+## To do: the limit of the effects
+
+A burst of the cannon gives an impact every few milliseconds, and each impact plays an effect of 100 to 200 ms: tens of the same sound play at one time. `max_voices` limits the voices heard, but each impact still makes a source, and the same sample played many times gives a sound too loud and a comb filter. Two rules in `R4Mixer::playEffectAt`, for the effects played once (not for `playOrUpdateEffectAt`, the effects held by an emitter):
+
+1. A minimum interval for each effect and each zone: the same effect, less than 40 ms after the last one accepted and nearer than R to its point, is not played. R grows with the distance to the camera, for example `max(30, 0.1 * distance)`.
+2. A maximum of instances for each effect: 6 to 8 live sources of the same effect. A new one above it is not played (to stop the oldest gives a click).
+
+For each effect: the time and the point of the last one accepted, and the count of its sources in `oneShots_`. Settings in `[Sound]`: `fx_min_interval` (ms) and `fx_max_instances`. Later, maybe: a merged impact makes the gain of the live one a little higher.
+
 ## Tests done
 
 - The build of all the targets of libRealSpace at `3a11f13` with the patch, on Linux.
