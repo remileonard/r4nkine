@@ -50,6 +50,7 @@ add_library(r4nkine
     src/assets/gltf_loader.cpp
     src/assets/assimp_loader.cpp
     src/scene/node.cpp
+    src/scene/isect.cpp
     src/render/renderer.cpp
     src/ui/ui.cpp
     src/ui/font_data.cpp
@@ -143,7 +144,7 @@ if(R4_BUILD_APPS)
     endif()
     # the examples of the README, built with the viewer (SDL2)
     if(R4_BUILD_EXAMPLES)
-        foreach(example hello_model forest hierarchy ui_panel cockpit town)
+        foreach(example hello_model forest hierarchy ui_panel cockpit town pick)
             add_executable(${example} examples/${example}.cpp)
             target_link_libraries(${example} PRIVATE r4nkine
                 $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>

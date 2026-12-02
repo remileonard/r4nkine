@@ -6,6 +6,7 @@
 #include "r4/math.h"
 #include "r4/raster/raster.h"
 #include "r4/render/renderer.h"
+#include "r4/scene/isect.h"
 #include "r4/scene/node.h"
 
 #include <algorithm>
@@ -617,6 +618,155 @@ static void testAssimp(const std::string &dir) {
     CHECK(near(b.min, {0, 0, 0}) && near(b.max, {1, 0, 1}));
 }
 
+// a cube of side 1 about the origin, its faces counterclockwise from outside, with its triangles for ISECT and no GPU buffers
+static std::shared_ptr<render::GpuMesh> isectCube() {
+    assets::Mesh m;
+    for (int i = 0; i < 8; i++) {
+        assets::Vertex v;
+        v.position = {i & 1 ? 0.5f : -0.5f, i & 2 ? 0.5f : -0.5f, i & 4 ? 0.5f : -0.5f};
+        m.vertices.push_back(v);
+    }
+    const uint32_t quads[6][4] = {{0, 2, 3, 1}, {4, 5, 7, 6}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 4, 6, 2}, {1, 3, 7, 5}};
+    for (const auto &q : quads) {
+        m.indices.insert(m.indices.end(), {q[0], q[1], q[2], q[0], q[2], q[3]});
+    }
+    auto g = std::make_shared<render::GpuMesh>();
+    g->box = {{-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}};
+    g->bounds = sphereOf(g->box);
+    g->triangles = scene::TriangleSet::fromMesh(m);
+    return g;
+}
+
+static scene::NodePtr isectGeode(const std::shared_ptr<render::GpuMesh> &mesh, const Mat4 &m, const char *name) {
+    auto g = scene::make<scene::Geode>();
+    g->setName(name);
+    g->addDrawable({mesh, nullptr});
+    g->setMatrix(m);
+    return g;
+}
+
+static void testIsect() {
+    auto cube = isectCube();
+    CHECK(cube->triangles && cube->triangles->triangleCount() == 12);
+    assets::Mesh lines;
+    lines.primitive = assets::Primitive::LINES;
+    lines.vertices.resize(2);
+    lines.indices = {0, 1};
+    CHECK(!scene::TriangleSet::fromMesh(lines));
+
+    // a cube of side 2 at x = 5, under a group moved by y = 1
+    auto root = scene::make<scene::Group>();
+    auto group = scene::make<scene::Group>();
+    group->setMatrix(translate({0, 1, 0}));
+    root->addChild(group);
+    auto a = isectGeode(cube, translate({5, 0, 0}) * scale({2, 2, 2}), "a");
+    group->addChild(a);
+    scene::Hit hit;
+    CHECK(scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit));
+    CHECK(near(hit.point, {4, 1, 0}) && near(hit.normal, {-1, 0, 0}) && hit.front && near(hit.distance, 4) && hit.node == a.get());
+    CHECK(hit.drawable == 0 && hit.instance == -1);
+    std::vector<scene::Hit> all = scene::intersectAll(*root, {{0, 1, 0}, {10, 1, 0}});
+    CHECK(all.size() == 2 && near(all[0].distance, 4) && near(all[1].distance, 6) && !all[1].front && near(all[1].normal, {-1, 0, 0}));
+    CHECK(!scene::intersect(*root, {{0, 1, 0}, {3.9f, 1, 0}}, hit));
+    CHECK(!scene::intersect(*root, {{0, 0, 0}, {10, 0, 0}}, hit) || hit.point.y >= 0); // y = 0 is the edge of the moved cube
+    CHECK(!scene::intersect(*root, {{0, 3, 0}, {10, 3, 0}}, hit));
+    // from inside: the back of the far face, its normal turned to the start
+    CHECK(scene::intersect(*root, {{5, 1, 0}, {5, 1, 10}}, hit) && !hit.front && near(hit.point, {5, 1, 1}) && near(hit.normal, {0, 0, -1}));
+    // a ray: the direction is made a unit vector
+    CHECK(scene::intersect(*root, scene::ray({5, 1, 10}, {0, 0, -3}, 100), hit) && near(hit.distance, 9) && near(hit.normal, {0, 0, 1}));
+
+    // the mask
+    a->setIsectMask(2);
+    CHECK(!scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit, 1));
+    CHECK(scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit, 3));
+    a->setIsectMask(0xffffffffu);
+
+    // the nearest of two: a nearer cube at x = 2
+    auto b = isectGeode(cube, translate({2, 1, 0}), "b");
+    root->addChild(b);
+    CHECK(scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit) && hit.node == b.get() && near(hit.distance, 1.5f));
+    CHECK(scene::intersectAll(*root, {{0, 1, 0}, {10, 1, 0}}).size() == 4);
+    root->removeChild(b.get());
+
+    // a switch: only its active children; a LOD: its first child
+    auto sw = scene::make<scene::Switch>();
+    sw->addChild(isectGeode(cube, translate({2, 1, 0}), "off"));
+    sw->setValue(scene::Switch::kNone);
+    root->addChild(sw);
+    CHECK(scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit) && hit.node == a.get());
+    sw->setValue(0);
+    CHECK(scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit) && hit.node->name() == "off");
+    root->removeChild(sw.get());
+    auto lod = scene::make<scene::LOD>();
+    lod->addChild(isectGeode(cube, translate({7, 1, 3}), "detailed"));
+    lod->addChild(isectGeode(cube, translate({3, 1, 3}), "coarse"));
+    lod->setRanges({0, 10, 100});
+    root->addChild(lod);
+    CHECK(scene::intersect(*root, {{0, 1, 3}, {10, 1, 3}}, hit) && hit.node->name() == "detailed");
+    root->removeChild(lod.get());
+
+    // an instancer: its instances, then its placements
+    auto in = scene::make<scene::Instancer>();
+    in->addLevel({{{cube, nullptr}, Mat4(1.0f)}});
+    in->addInstance(translate({0, 20, 0}));
+    std::vector<scene::Placement> placed(3);
+    for (int i = 0; i < 3; i++) {
+        placed[i].position = {(float)i * 300, 40, 0};
+        placed[i].scale = 4;
+        placed[i].scaleUp = 4;
+    }
+    in->setPlacements(placed);
+    root->addChild(in);
+    CHECK(scene::intersect(*root, {{0, 20, -5}, {0, 20, 5}}, hit) && hit.node == in.get() && hit.instance == 0 && near(hit.point, {0, 20, -0.5f}));
+    CHECK(scene::intersect(*root, {{600, 40, -5}, {600, 40, 5}}, hit) && hit.instance == 3 && near(hit.point, {600, 40, -2}));
+    CHECK(!scene::intersect(*root, {{150, 40, -5}, {150, 40, 5}}, hit));
+
+    // the BVH gives what a test of each triangle gives: a ground of 2 x 60 x 60 triangles, segments in all directions
+    assets::Mesh ground;
+    const int n = 60;
+    for (int y = 0; y <= n; y++) {
+        for (int x = 0; x <= n; x++) {
+            assets::Vertex v;
+            v.position = {(float)x, (float)y, std::sin(x * 0.3f) * 2 + std::cos(y * 0.2f) * 3};
+            ground.vertices.push_back(v);
+        }
+    }
+    for (int y = 0; y < n; y++) {
+        for (int x = 0; x < n; x++) {
+            uint32_t i = (uint32_t)(y * (n + 1) + x);
+            ground.indices.insert(ground.indices.end(), {i, i + 1, i + n + 2, i, i + n + 2, i + n + 1});
+        }
+    }
+    auto tris = scene::TriangleSet::fromMesh(ground);
+    uint32_t seed = 12345;
+    auto rnd = [&seed]() {
+        seed = seed * 1664525u + 1013904223u;
+        return (float)(seed >> 8) / (float)(1u << 24);
+    };
+    int same = 0;
+    int hits = 0;
+    const int kSegments = 300;
+    for (int k = 0; k < kSegments; k++) {
+        Vec3 o{rnd() * 70 - 5, rnd() * 70 - 5, rnd() * 20 - 5};
+        Vec3 d{rnd() * 40 - 20, rnd() * 40 - 20, rnd() * 30 - 20};
+        float best = 2;
+        for (uint32_t t = 0; t < tris->triangleCount(); t++) {
+            std::vector<scene::TriangleSet::RawHit> one;
+            scene::TriangleSet brute({tris->positions()[tris->indices()[t * 3]], tris->positions()[tris->indices()[t * 3 + 1]], tris->positions()[tris->indices()[t * 3 + 2]]}, {0, 1, 2});
+            brute.all(o, d, 1, one);
+            for (const auto &h : one) {
+                best = std::min(best, h.t);
+            }
+        }
+        float t = 2;
+        uint32_t tri = 0;
+        bool found = tris->nearest(o, d, 1, t, tri);
+        hits += found;
+        same += (found == (best <= 1)) && (!found || near(t, best, 1e-5f));
+    }
+    CHECK(same == kSegments && hits > 50);
+}
+
 int main(int argc, char **argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/data";
     testMath();
@@ -625,6 +775,7 @@ int main(int argc, char **argv) {
     testPlacements();
     testBounds();
     testScene();
+    testIsect();
     testLoaders(dir);
     testLegacyFormats(dir);
     testStep2(dir);

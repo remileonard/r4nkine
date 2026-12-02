@@ -210,6 +210,7 @@ and distance in all of them):
 | `hierarchy` | a plane and its missiles: matrices down the graph, a Switch (the gear, `G`), a LOD, missiles fired off their pylons (`Space`, `R` reloads); the panel flies the plane |
 | `ui_panel` | `r4::ui`: a panel of perfly driving a box, with the color picker |
 | `town [file.flt]` | a walk in `data/openflight/ville_with_sky.flt`, from the center: W A S D (Z Q S D on AZERTY) or the arrows, the left button looks, Shift runs, F flies (Space and C up and down), R back to the center; on foot the eye follows the ground and the walls stop it |
+| `pick` | the ISECT queries: a ray from the eye through the cross at the center of the view selects a cube in a pyramid of 100 cubes; a laser shows the ray and a plate shows the normal of the face; the left button or `E` selects, the right button looks, W A S D, Space and C move, `X` removes the selected cubes, `R` builds the pyramid again, `G` sets the mask of the query (the ground or not); the panel gives the hit, the hits along the ray and the time of the query |
 | `cockpit` | `r4::raster`: a cockpit drawn on the CPU (radar, horizon, compass tape, readouts) over the scene, in 320x200 indexed pixels or up to 1280x800 in true colors; palette effects; a HUD in true colors at the size of the window; the radar as a screen standing in the scene; the post process on everything |
 
 `examples/common` holds what they share and is not R4nkine: an SDL2

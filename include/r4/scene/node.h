@@ -101,6 +101,14 @@ public:
     void setAppMask(uint32_t m) {
         appMask_ = m;
     }
+    // the ISECT traversal (r4/scene/isect.h) skips the node and its children when (isectMask & mask) == 0: a cloud is shown but not
+    // hit (0), a collision hull is hit but not shown (camera mask 0)
+    uint32_t isectMask() const {
+        return isectMask_;
+    }
+    void setIsectMask(uint32_t m) {
+        isectMask_ = m;
+    }
 
 protected:
     // in the node's own space
@@ -123,6 +131,7 @@ private:
     uint32_t mask_ = 0xffffffffu;
     uint32_t filter_ = 0xffffffffu;
     uint32_t appMask_ = 0xffffffffu;
+    uint32_t isectMask_ = 0xffffffffu;
     // most nodes have none
     struct AppCallbacks {
         AppCallback before;

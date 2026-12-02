@@ -729,6 +729,9 @@ std::shared_ptr<GpuMesh> Renderer::uploadMesh(const assets::Mesh &mesh) {
     m->bounds = sphereOf(b);
     m->box = b;
     m->inward = facesInward(mesh);
+    if (options_.isectTriangles) {
+        m->triangles = scene::TriangleSet::fromMesh(mesh);
+    }
     return m;
 }
 

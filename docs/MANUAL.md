@@ -462,14 +462,14 @@ The renderer uses the bounds for culling. It uses the bounds for the level of de
 
 ## 5. Traversals and callbacks
 
-A traversal walks through the scene graph. Each traversal does one task. Performer has four traversals. R4nkine has three traversals that work now. The fourth traversal is planned.
+A traversal walks through the scene graph. Each traversal does one task. Performer has four traversals. R4nkine has the four traversals.
 
 | Traversal | Who starts it | Task | Status |
 | --- | --- | --- | --- |
 | APP | The program, one time for each simulation step | Runs the callbacks. Sets positions. Checks triggers. | Available |
 | CULL | The renderer, for each camera | Finds the nodes that a camera shows. | Available |
 | DRAW | The renderer | Draws the nodes. | Available |
-| ISECT | A query of the program | Finds the intersections of segments and rays. | Not yet available |
+| ISECT | A query of the program | Finds the intersections of segments and rays. | Available |
 
 ### 5.1 The application traversal
 
@@ -527,7 +527,47 @@ When `freezeCulling` is on, the renderer keeps the eye and the frustum of the fr
 
 The intersection traversal, named ISECT, finds the intersections of segments and rays with the graph. Performer uses this traversal to test for collisions and for the ground height.
 
-R4nkine does not have this traversal yet. The planned design is in [GAME_INTEGRATION.md](GAME_INTEGRATION.md). Until then, the game uses its own ground height check.
+The functions are in `r4/scene/isect.h`:
+
+- `intersect(root, segment, hit, mask)` gives the nearest hit. It returns false when the segment hits nothing.
+- `intersectAll(root, segment, mask)` gives all the hits, from the nearest. When a segment goes through an edge, the two triangles of the edge give one hit.
+- `ray(origin, direction, length)` makes a segment from a ray.
+
+A `Hit` has these fields:
+
+| Field | Value |
+| --- | --- |
+| `point` | The point of the hit. |
+| `normal` | The normal of the face, a unit vector. It points to the start of the segment. |
+| `front` | True when the segment hits the front of the face (the side where the vertices are counterclockwise). |
+| `distance` | The distance from the start of the segment. |
+| `node` | The Geode or the Instancer that has the triangle. |
+| `matrix` | The matrix from the space of the mesh to the space of the query. |
+| `drawable` | The index of the drawable in the Geode, or of the part of the Instancer. |
+| `instance` | For an Instancer: the index of the instance. The matrices come first, then the placements. Else -1. |
+| `triangle` | The index of the triangle in the mesh. |
+
+The results are in the space of the parent of `root`: the query uses the matrix of `root`.
+
+The query uses these rules:
+
+- It skips a node and its children when `(node.isectMask() & mask) == 0`. The ISECT mask is not the mask of the camera. Thus, a cloud can be shown but not hit (ISECT mask 0). A collision hull can be hit but not shown (camera mask 0).
+- A Switch: the query uses only the active children.
+- A LOD: the query uses only the first child, the most detailed one. The result does not change with the eye.
+- An Instancer: the query uses the first level. The cells of the placements skip the placements that the segment does not cross.
+- A Billboard and its children: the query skips them. A billboard turns to the eye, and a query has no eye.
+- The bounds of the nodes skip the parts of the graph that the segment does not cross.
+
+The triangles: the renderer keeps a copy of the triangles of each mesh that it uploads (`GpuMesh::triangles`). The query uses this copy on the CPU. A mesh of lines or points has no triangles. To save memory, set `RenderOptions::isectTriangles` to false before you upload the meshes that the queries do not use. At the first query of a mesh, R4nkine makes a bounding volume hierarchy of its triangles. A program without a renderer (a server) can make a `GpuMesh` with only its triangles (`TriangleSet`) and its bounds. The renderer does not draw a mesh without indices.
+
+```cpp
+r4::scene::Hit hit;
+if (r4::scene::intersect(*root, r4::scene::ray(eye, forward, 100), hit, kPickMask)) {
+    select(hit.node);
+}
+```
+
+The example `pick` uses these queries. The ground height of the game does not use them yet (refer to [GAME_INTEGRATION.md](GAME_INTEGRATION.md)).
 
 ### 5.4 Trigger volumes
 
@@ -1269,7 +1309,7 @@ The coding rules are in [CODING_RULES.md](CODING_RULES.md). These rules apply to
 | APP | The traversal that runs the callbacks of the nodes. |
 | CULL | The traversal that finds the nodes that a camera shows. |
 | DRAW | The traversal that draws the nodes. |
-| ISECT | The traversal that finds the intersections of segments and rays. This traversal is not yet available. |
+| ISECT | The traversal that finds the intersections of segments and rays (`r4/scene/isect.h`). |
 | Drawable | A mesh with a material. A geode holds drawables. |
 | Geode | A node that holds drawables. |
 | Instancer | A node that draws many copies of the same geometry. |
