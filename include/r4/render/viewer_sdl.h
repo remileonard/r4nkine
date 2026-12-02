@@ -21,8 +21,10 @@ class ViewerSDL {
 public:
     float sensitivity = 0.25f; // degrees a point of the mouse
     float keyTurn = 90;        // degrees a second, with the arrows
-    bool keys = true;          // the keys of the moves
-    bool cursors = true;       // a pointer for each gesture
+    bool keys = true;          // the held keys of the moves and the arrows (Home, H and the mode key stay)
+    // the key of the next mode (SDL_SCANCODE_UNKNOWN: none)
+    SDL_Scancode modeKey = SDL_SCANCODE_V;
+    bool cursors = true; // a pointer for each gesture
 
     ViewerSDL() = default;
     ~ViewerSDL() {
@@ -135,14 +137,14 @@ public:
             return true;
         }
         case SDL_KEYDOWN:
-            if (e.key.repeat || !keys) {
+            if (e.key.repeat) {
                 return false;
             }
             if (e.key.keysym.scancode == SDL_SCANCODE_HOME || e.key.keysym.scancode == SDL_SCANCODE_H) {
                 v.home();
                 return true;
             }
-            if (e.key.keysym.scancode == SDL_SCANCODE_V) {
+            if (modeKey != SDL_SCANCODE_UNKNOWN && e.key.keysym.scancode == modeKey) {
                 v.setMode(v.mode() == Viewer::Mode::INSPECT ? Viewer::Mode::WALK : v.mode() == Viewer::Mode::WALK ? Viewer::Mode::FLY : Viewer::Mode::INSPECT);
                 return true;
             }

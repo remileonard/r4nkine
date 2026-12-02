@@ -36,15 +36,16 @@ public:
     // the normal of a triangle by its winding (counterclockwise in front), unit length
     Vec3 normal(uint32_t triangle) const;
 
-    // the hit of the point o + t * d, t in [0, tMax], with the faces from both sides; d does not need to be a unit vector.
+    // the hit of the point o + t * d, t in [0, tMax]; d does not need to be a unit vector. side: 0 both faces, 1 the front faces
+    // only (the segment comes from their counterclockwise side), -1 the back faces only.
     // nearest: the smallest t; false for none
-    bool nearest(Vec3 o, Vec3 d, float tMax, float &t, uint32_t &triangle) const;
+    bool nearest(Vec3 o, Vec3 d, float tMax, float &t, uint32_t &triangle, int side = 0) const;
     // all the hits, in no order
     struct RawHit {
         float t;
         uint32_t triangle;
     };
-    void all(Vec3 o, Vec3 d, float tMax, std::vector<RawHit> &out) const;
+    void all(Vec3 o, Vec3 d, float tMax, std::vector<RawHit> &out, int side = 0) const;
 
 private:
     struct BvhNode {
@@ -60,7 +61,7 @@ private:
     mutable std::vector<uint32_t> order_;
     void build() const;
     uint32_t buildNode(uint32_t first, uint32_t count, const std::vector<Vec3> &centers) const;
-    template <class OnHit> void traverse(Vec3 o, Vec3 d, float &tMax, OnHit &&onHit) const;
+    template <class OnHit> void traverse(Vec3 o, Vec3 d, float &tMax, int side, OnHit &&onHit) const;
 };
 
 // from start to end
@@ -85,13 +86,20 @@ struct Hit {
     uint32_t triangle = 0;
 };
 
+// ALL: the faces from both sides (the ground and the walls of a walk). SHOWN: the faces that the renderer draws: the back of a face
+// is skipped when its material is not doubleSided (a click on what the user sees: not the near side of a sky dome seen from out).
+enum class Faces {
+    ALL,
+    SHOWN
+};
+
 // The ISECT traversal from root (its matrix is used: the results are in the space of its parent) with the meshes that have
 // triangles. It skips a node and its children when (isectMask & mask) == 0. A Switch: its active children. A LOD: its first child
 // (the most detailed), whatever the eye. An Instancer: its first level. A Billboard and its children: skipped (they turn to an
 // eye, and a query has none). The bounds of the nodes skip the parts of the graph that the segment does not cross.
 // The nearest hit; false for none.
-bool intersect(Node &root, const Segment &segment, Hit &hit, uint32_t mask = 0xffffffffu);
+bool intersect(Node &root, const Segment &segment, Hit &hit, uint32_t mask = 0xffffffffu, Faces faces = Faces::ALL);
 // all the hits, from the nearest; the hits of the two triangles of an edge are one hit
-std::vector<Hit> intersectAll(Node &root, const Segment &segment, uint32_t mask = 0xffffffffu);
+std::vector<Hit> intersectAll(Node &root, const Segment &segment, uint32_t mask = 0xffffffffu, Faces faces = Faces::ALL);
 
 } // namespace r4::scene

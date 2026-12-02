@@ -551,6 +551,7 @@ The results are in the space of the parent of `root`: the query uses the matrix 
 
 The query uses these rules:
 
+- `faces`, the last argument: `Faces::ALL` (the default) hits the faces from the two sides. `Faces::SHOWN` hits only the faces that the renderer draws: it skips the back of a face when its material is not `doubleSided`. Use `SHOWN` for a click on what the user sees, for example not the near side of a sky dome seen from outside. Use `ALL` for the ground and the walls.
 - It skips a node and its children when `(node.isectMask() & mask) == 0`. The ISECT mask is not the mask of the camera. Thus, a cloud can be shown but not hit (ISECT mask 0). A collision hull can be hit but not shown (camera mask 0).
 - A Switch: the query uses only the active children.
 - A LOD: the query uses only the first child, the most detailed one. The result does not change with the eye.
@@ -1314,17 +1315,27 @@ r4fly -F pftown:pftexture:pfmodel pftown/town.flt
 
 ### 15.2 Mouse and keys
 
+The view is the standard viewer (section 13). It starts in `INSPECT`. The panel **Camera** or the key `m` selects `WALK` or `FLY`. In `WALK` and `FLY`, the eye height, the speed and the body are in meters of the first file: r4fly scales each file to a radius of 1, and takes its units as meters.
+
 | Input | Action |
 | --- | --- |
 | Left button and move | Turns the view |
-| Right button and move | Moves the center of the view |
-| Wheel | Zooms |
+| Shift + left button and move, right button and move (`INSPECT`) | Moves the view |
+| Right button and move (`WALK`, `FLY`) | Turns the head |
+| Ctrl + left button and move, wheel, two fingers | Dolly |
+| Click | Selects the node under the pointer (the faces that the renderer draws). A click in the empty space clears the selection. |
+| Double click | Goes to the point (half of the way) |
 | Wheel over a panel | Scrolls the panel |
 | F1 | Shows or hides the user interface |
-| `w` | Shows the scene as lines |
-| `r` | Resets the view |
-| `s` | Shows or hides the statistics |
+| `m` | Selects the next mode: `INSPECT`, `WALK`, `FLY` |
+| `w` (`INSPECT`) | Shows the scene as lines |
+| `s` (`INSPECT`) | Shows or hides the statistics |
+| W A S D, Space, C, arrows (`WALK`, `FLY`) | Move, go up and down, turn. Shift runs. |
+| `r`, `h` | Resets the view |
+| `v` | Starts or stops virtual reality |
 | Escape | Quits |
+
+In the headset, the controllers use `r4/xr/xr_viewer.h` (section 13.4). The right trigger shows a ray to the point of the teleport.
 
 ### 15.3 Command line
 
@@ -1342,7 +1353,6 @@ These options are available:
 | `-stats` | Shows the statistics |
 | `-view` | Sets the start view |
 | `-state` | Sets the state mask of the models |
-| `-forest N[,F]` | Places N copies of the files in an instancer. The first file is near. The next files are farther. |
 | `-frames N` | Stops after N frames |
 | `-snap file` | Saves one frame to a file |
 | `-core` | Asks for a core OpenGL context |
@@ -1352,7 +1362,7 @@ These options are available:
 
 The left panel has these sections:
 
-- **Camera** sets the field of view, the angles, the distance, the clip planes and the standard views.
+- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views.
 - **Lighting** sets the light and its color.
 - **Environment** sets the background and the fog.
 - **Rendering** sets the lines, the textures and the state mask.

@@ -80,7 +80,7 @@ void ViewerControls::update(Session &session, render::Viewer &viewer, float dt) 
     }
 
     // the left stick: where the head looks
-    const float speed = viewer.speed * viewer.vrScale * (1 + 4 * left.trigger);
+    const float speed = viewer.speed * (1 + 4 * left.trigger);
     Vec3 forward = horizontal(-Vec3(head[2]));
     Vec3 side = horizontal(Vec3(head[0]));
     forward = length(forward) > 1e-4f ? normalize(forward) : axes::kForward;

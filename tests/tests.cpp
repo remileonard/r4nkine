@@ -676,6 +676,23 @@ static void testIsect() {
     // a ray: the direction is made a unit vector
     CHECK(scene::intersect(*root, scene::ray({5, 1, 10}, {0, 0, -3}, 100), hit) && near(hit.distance, 9) && near(hit.normal, {0, 0, 1}));
 
+    // SHOWN: the back of a one-sided face is not hit; of a double-sided one, it is
+    auto oneSided = std::make_shared<render::MaterialInstance>();
+    auto shown = isectGeode(cube, translate({5, 1, 0}) * scale({2, 2, 2}), "shown");
+    std::static_pointer_cast<scene::Geode>(shown)->clearDrawables();
+    std::static_pointer_cast<scene::Geode>(shown)->addDrawable({cube, oneSided});
+    auto shownRoot = scene::make<scene::Group>();
+    shownRoot->addChild(shown);
+    CHECK(scene::intersect(*shownRoot, {{5, 1, 0}, {5, 1, 10}}, hit) && !hit.front);
+    CHECK(!scene::intersect(*shownRoot, {{5, 1, 0}, {5, 1, 10}}, hit, ~0u, scene::Faces::SHOWN));
+    CHECK(scene::intersect(*shownRoot, {{5, 1, 10}, {5, 1, 0}}, hit, ~0u, scene::Faces::SHOWN) && hit.front && near(hit.point, {5, 1, 1}));
+    CHECK(scene::intersectAll(*shownRoot, {{5, 1, 10}, {5, 1, -10}}, ~0u, scene::Faces::SHOWN).size() == 1);
+    // a mirror turns the faces, and the renderer draws the inside: SHOWN hits the far face
+    shown->setMatrix(translate({5, 1, 0}) * scale({2, 2, -2}));
+    CHECK(scene::intersect(*shownRoot, {{5, 1, 10}, {5, 1, -10}}, hit, ~0u, scene::Faces::SHOWN) && near(hit.point, {5, 1, -1}));
+    oneSided->params.doubleSided = true;
+    CHECK(scene::intersect(*shownRoot, {{5, 1, 0}, {5, 1, 10}}, hit, ~0u, scene::Faces::SHOWN));
+
     // the mask
     a->setIsectMask(2);
     CHECK(!scene::intersect(*root, {{0, 1, 0}, {10, 1, 0}}, hit, 1));
@@ -847,6 +864,10 @@ static void testViewer() {
     // to INSPECT: the target is the point looked at (the wall)
     v.setMode(Mode::INSPECT);
     CHECK(near(v.target().y, 20, 1e-2f));
+    // from INSPECT to WALK: on the ground at the target, looking ahead
+    v.frame({{0, 10, 0}, 3}, 0, 40);
+    v.setMode(Mode::WALK);
+    CHECK(near(v.eye(), {0, 10, 0.3f + v.eyeHeight}, 1e-3f) && near(v.pitch(), 0, 1e-3f));
 
     // turnAbout keeps the pivot and turns the heading; the tracking space is under the eye, turned to the heading
     v.setMode(Mode::FLY);

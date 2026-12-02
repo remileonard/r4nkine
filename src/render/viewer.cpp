@@ -47,6 +47,37 @@ float Viewer::heading() const {
 float Viewer::pitch() const {
     return axes::pitchOf(forward());
 }
+float Viewer::roll() const {
+    // the up of the view against the up it has without a roll
+    const glm::quat level = fromHeadingPitch(heading(), pitch());
+    const Vec3 u = up();
+    return degrees(std::atan2(dot(u, level * axes::kRight), dot(u, level * axes::kUp)));
+}
+
+Sphere Viewer::scene() const {
+    if (world && !world->bounds().empty()) {
+        return world->bounds();
+    }
+    return {sceneCenter_, sceneRadius_};
+}
+
+void Viewer::setTarget(Vec3 target) {
+    eye_ = target - forward() * distance_;
+}
+
+void Viewer::setDistance(float distance) {
+    const Vec3 t = target();
+    distance_ = std::max(distance, 1e-6f);
+    eye_ = t - forward() * distance_;
+}
+
+void Viewer::setAngles(float heading, float pitch, float roll) {
+    const Vec3 t = target();
+    q_ = glm::normalize(fromHeadingPitch(heading, std::clamp(pitch, -89.9f, 89.9f)) * glm::angleAxis(radians(roll), axes::kForward));
+    if (mode_ == Mode::INSPECT) {
+        eye_ = t - forward() * distance_;
+    }
+}
 
 void Viewer::setHeadingPitch(float heading, float pitch) {
     q_ = fromHeadingPitch(heading, std::clamp(pitch, -89.0f, 89.0f));
@@ -59,11 +90,8 @@ void Viewer::setMode(Mode m) {
     seekT_ = 1;
     if (m == Mode::INSPECT) {
         // the size of the scene for the near and far planes, and the target: the point looked at, else at the same distance
-        if (world && !world->bounds().empty()) {
-            sceneRadius_ = std::max(world->bounds().radius, 1e-3f);
-        }
         scene::Hit hit;
-        if (world && scene::intersect(*world, scene::ray(eye_, forward(), 1e5f), hit, isectMask)) {
+        if (world && scene::intersect(*world, scene::ray(eye_, forward(), 1e5f), hit, isectMask, scene::Faces::SHOWN)) {
             distance_ = std::max(hit.distance, 1e-3f);
         }
     }
@@ -71,8 +99,15 @@ void Viewer::setMode(Mode m) {
     if (m != Mode::INSPECT || turntable) {
         setHeadingPitch(heading(), pitch());
     }
+    const Mode from = mode_;
     mode_ = m;
     if (mode_ == Mode::WALK) {
+        if (from == Mode::INSPECT) {
+            // the eye of INSPECT is out of the scene: the walk starts at the target, on its ground, looking ahead
+            const Vec3 t = target();
+            setHeadingPitch(heading(), 0);
+            eye_ = t + axes::kUp * eyeHeight;
+        }
         stickToGround();
     }
 }
@@ -80,6 +115,7 @@ void Viewer::setMode(Mode m) {
 void Viewer::frame(const Sphere &s, float heading, float pitch) {
     sceneRadius_ = s.empty() || s.radius <= 0 ? 1 : s.radius;
     const Vec3 center = s.empty() ? Vec3{0, 0, 0} : s.center;
+    sceneCenter_ = center;
     distance_ = sceneRadius_ / std::sin(radians(fov) * 0.5f) * 1.05f;
     mode_ = Mode::INSPECT;
     setHeadingPitch(heading, -pitch);
@@ -144,7 +180,7 @@ void Viewer::pan(float dx, float dy) {
 void Viewer::dolly(float steps) {
     if (mode_ == Mode::INSPECT) {
         const Vec3 t = target();
-        distance_ = std::max(distance_ * std::exp(-0.15f * steps), sceneRadius_ * 1e-4f);
+        distance_ = std::max(distance_ * std::exp(-0.15f * steps), scene().radius * 1e-4f);
         eye_ = t - forward() * distance_;
         return;
     }
@@ -159,7 +195,7 @@ void Viewer::move(Vec3 axes, bool run) {
 
 bool Viewer::seek(const scene::Segment &ray) {
     scene::Hit hit;
-    if (!world || !scene::intersect(*world, ray, hit, isectMask)) {
+    if (!world || !scene::intersect(*world, ray, hit, isectMask, scene::Faces::SHOWN)) {
         return false;
     }
     seekTo(hit.point);
@@ -274,7 +310,7 @@ void Viewer::update(float dt) {
     const float k = (run_ ? runFactor : 1.0f) * dt;
     if (mode_ == Mode::INSPECT) {
         // the eye and the target together, at a pace of the size of the scene
-        eye_ += (right() * keys_.x + forward() * keys_.y + axes::kUp * keys_.z) * (sceneRadius_ * 0.6f * k);
+        eye_ += (right() * keys_.x + forward() * keys_.y + axes::kUp * keys_.z) * (std::max(scene().radius, 1e-3f) * 0.6f * k);
     } else if (mode_ == Mode::FLY) {
         eye_ += (right() * keys_.x + forward() * keys_.y + axes::kUp * keys_.z) * (speed * k);
     } else {
@@ -290,14 +326,20 @@ void Viewer::update(float dt) {
 
 void Viewer::apply(Camera &camera, float aspect) {
     aspect_ = aspect > 0 ? aspect : 1;
-    float n = znear;
-    float f = zfar;
-    if (mode_ == Mode::INSPECT && autoClip) {
-        n = std::max(distance_ - sceneRadius_ * 2, distance_ * 0.01f);
-        f = std::max(distance_ + sceneRadius_ * 4, n * 2);
+    if (autoClip) {
+        const Sphere s = scene();
+        const float r = std::max(s.radius, 1e-3f);
+        if (mode_ == Mode::INSPECT) {
+            znear = std::max(distance_ - r * 2, distance_ * 0.01f);
+            zfar = std::max(distance_ + r * 4, znear * 2);
+        } else {
+            // the eye in the scene: near enough for the walls in front, far enough for the whole scene
+            znear = std::clamp(r * 1e-4f, 1e-3f, 0.1f);
+            zfar = std::max(length(eye_ - s.center) + r * 2, znear * 1000);
+        }
     }
     camera.lookAt(eye_, eye_ + forward(), up());
-    camera.perspective(fov, aspect_, n, f);
+    camera.perspective(fov, aspect_, znear, zfar);
 }
 
 scene::Segment Viewer::rayAt(float x, float y, float length) const {

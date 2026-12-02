@@ -49,13 +49,13 @@ bool crossesSphere(const Sphere &s, Vec3 o, Vec3 d, float tMax) {
     return dot(p, p) <= s.radius * s.radius;
 }
 
-// Möller and Trumbore, both faces
-bool hitTriangle(Vec3 a, Vec3 b, Vec3 c, Vec3 o, Vec3 d, float tMax, float &t) {
+// Möller and Trumbore; det > 0: the segment comes from the front (counterclockwise) side. side: 0 both, 1 front, -1 back
+bool hitTriangle(Vec3 a, Vec3 b, Vec3 c, Vec3 o, Vec3 d, float tMax, int side, float &t) {
     Vec3 e1 = b - a;
     Vec3 e2 = c - a;
     Vec3 p = cross(d, e2);
     float det = dot(e1, p);
-    if (det == 0) {
+    if (det == 0 || (side > 0 && det < 0) || (side < 0 && det > 0)) {
         return false;
     }
     float inv = 1.0f / det;
@@ -149,7 +149,7 @@ uint32_t TriangleSet::buildNode(uint32_t first, uint32_t count, const std::vecto
     return index;
 }
 
-template <class OnHit> void TriangleSet::traverse(Vec3 o, Vec3 d, float &tMax, OnHit &&onHit) const {
+template <class OnHit> void TriangleSet::traverse(Vec3 o, Vec3 d, float &tMax, int side, OnHit &&onHit) const {
     std::call_once(built_, [this]() {
         build();
     });
@@ -170,7 +170,7 @@ template <class OnHit> void TriangleSet::traverse(Vec3 o, Vec3 d, float &tMax, O
                 const uint32_t tri = order_[k];
                 const uint32_t *i = &indices_[tri * 3];
                 float t;
-                if (hitTriangle(positions_[i[0]], positions_[i[1]], positions_[i[2]], o, d, tMax, t)) {
+                if (hitTriangle(positions_[i[0]], positions_[i[1]], positions_[i[2]], o, d, tMax, side, t)) {
                     onHit(t, tri, tMax);
                 }
             }
@@ -181,9 +181,9 @@ template <class OnHit> void TriangleSet::traverse(Vec3 o, Vec3 d, float &tMax, O
     }
 }
 
-bool TriangleSet::nearest(Vec3 o, Vec3 d, float tMax, float &t, uint32_t &triangle) const {
+bool TriangleSet::nearest(Vec3 o, Vec3 d, float tMax, float &t, uint32_t &triangle, int side) const {
     bool found = false;
-    traverse(o, d, tMax, [&](float th, uint32_t tri, float &limit) {
+    traverse(o, d, tMax, side, [&](float th, uint32_t tri, float &limit) {
         found = true;
         t = th;
         triangle = tri;
@@ -192,8 +192,8 @@ bool TriangleSet::nearest(Vec3 o, Vec3 d, float tMax, float &t, uint32_t &triang
     return found;
 }
 
-void TriangleSet::all(Vec3 o, Vec3 d, float tMax, std::vector<RawHit> &out) const {
-    traverse(o, d, tMax, [&](float th, uint32_t tri, float &) {
+void TriangleSet::all(Vec3 o, Vec3 d, float tMax, std::vector<RawHit> &out, int side) const {
+    traverse(o, d, tMax, side, [&](float th, uint32_t tri, float &) {
         out.push_back({th, tri});
     });
 }
@@ -206,6 +206,7 @@ struct Query {
     Vec3 o; // in the space of the parent of the root
     Vec3 d;
     uint32_t mask = 0xffffffffu;
+    Faces faces = Faces::ALL;
     bool all = false;
     float best = 1; // the nearest t found, for the nearest hit
     Hit hit;
@@ -231,10 +232,15 @@ Hit makeHit(const Query &q, float t, const TriangleSet &tris, uint32_t triangle,
     return h;
 }
 
-// the triangles of a mesh at world
-void testMesh(Query &q, const render::GpuMesh *mesh, const Mat4 &world, Node &node, int drawable, int instance) {
+// the triangles of a mesh at world, with its material (null: both faces)
+void testMesh(Query &q, const render::GpuMesh *mesh, const render::MaterialInstance *material, const Mat4 &world, Node &node, int drawable, int instance) {
     if (!mesh || !mesh->triangles || !crossesSphere(mesh->bounds.transformed(world), q.o, q.d, q.limit())) {
         return;
+    }
+    // SHOWN: the front faces of a one-sided material; a mirror (a negative determinant) turns the faces
+    int side = 0;
+    if (q.faces == Faces::SHOWN && material && !material->params.doubleSided) {
+        side = glm::determinant(glm::mat3(world)) < 0 ? -1 : 1;
     }
     const TriangleSet &tris = *mesh->triangles;
     const Mat4 inv = inverse(world);
@@ -242,7 +248,7 @@ void testMesh(Query &q, const render::GpuMesh *mesh, const Mat4 &world, Node &no
     const Vec3 ld = transformVector(inv, q.d);
     if (q.all) {
         std::vector<TriangleSet::RawHit> raw;
-        tris.all(lo, ld, 1.0f, raw);
+        tris.all(lo, ld, 1.0f, raw, side);
         for (const TriangleSet::RawHit &r : raw) {
             q.hits.push_back(makeHit(q, r.t, tris, r.triangle, node, world, drawable, instance));
         }
@@ -250,7 +256,7 @@ void testMesh(Query &q, const render::GpuMesh *mesh, const Mat4 &world, Node &no
     }
     float t;
     uint32_t tri;
-    if (tris.nearest(lo, ld, q.best, t, tri) && (!q.found || t < q.best)) {
+    if (tris.nearest(lo, ld, q.best, t, tri, side) && (!q.found || t < q.best)) {
         q.best = t;
         q.found = true;
         q.hit = makeHit(q, t, tris, tri, node, world, drawable, instance);
@@ -264,7 +270,7 @@ void testInstance(Query &q, Instancer &in, const Instancer::Level &level, const 
     }
     for (size_t p = 0; p < level.parts.size(); p++) {
         const InstancePart &part = level.parts[p];
-        testMesh(q, part.drawable.mesh.get(), world * part.local, in, (int)p, instance);
+        testMesh(q, part.drawable.mesh.get(), part.drawable.material.get(), world * part.local, in, (int)p, instance);
     }
 }
 
@@ -313,7 +319,7 @@ void visit(Node &n, const Mat4 &parent, Query &q, int depth) {
     if (n.type() == NodeType::GEODE) {
         const std::vector<Drawable> &ds = static_cast<Geode &>(n).drawables();
         for (size_t i = 0; i < ds.size(); i++) {
-            testMesh(q, ds[i].mesh.get(), world, n, (int)i, -1);
+            testMesh(q, ds[i].mesh.get(), ds[i].material.get(), world, n, (int)i, -1);
         }
     } else if (n.type() == NodeType::INSTANCER) {
         testInstancer(q, static_cast<Instancer &>(n), world);
@@ -339,8 +345,9 @@ void visit(Node &n, const Mat4 &parent, Query &q, int depth) {
 
 } // namespace
 
-bool intersect(Node &root, const Segment &segment, Hit &hit, uint32_t mask) {
+bool intersect(Node &root, const Segment &segment, Hit &hit, uint32_t mask, Faces faces) {
     Query q;
+    q.faces = faces;
     q.o = segment.start;
     q.d = segment.end - segment.start;
     q.mask = mask;
@@ -354,8 +361,9 @@ bool intersect(Node &root, const Segment &segment, Hit &hit, uint32_t mask) {
     return q.found;
 }
 
-std::vector<Hit> intersectAll(Node &root, const Segment &segment, uint32_t mask) {
+std::vector<Hit> intersectAll(Node &root, const Segment &segment, uint32_t mask, Faces faces) {
     Query q;
+    q.faces = faces;
     q.o = segment.start;
     q.d = segment.end - segment.start;
     q.mask = mask;
