@@ -1,14 +1,10 @@
 // r4/render/viewer_sdl.h - the mouse, the trackpad and the keyboard of SDL2 on the standard viewer (r4/render/viewer.h). Header only:
 // R4nkine does not link SDL; include it in a program that uses SDL2.
-//
-// MODERN (the default; a trackpad has no middle button):
+// For a mouse and for a trackpad (no middle button):
 //   left drag: turn (INSPECT: the scene about the target; WALK, FLY: the head)   Shift + left drag, middle drag: pan (step aside)
 //   Ctrl + left drag: dolly (up: closer)   right drag: INSPECT pan, WALK and FLY turn the head   wheel, two fingers: dolly
 //   double click: seek (to the point, half of the way)   click: for the program (clicked())
-// SGI (the Indigo Magic guidelines, a mouse with three buttons):
-//   left drag: INSPECT tumble, WALK and FLY roam (up and down: forward and back, left and right: turn)   middle drag: pan, sidle
-//   left + middle drag: INSPECT dolly, WALK and FLY tilt the head   click: seek   right button: free for a menu
-// Both: W A S D (Z Q S D on AZERTY) move, Space and C up and down, Shift runs, the arrows turn, Home or H: home, V: the next mode.
+// Keys: W A S D (Z Q S D on AZERTY) move, Space and C up and down, Shift runs, the arrows turn, Home or H: home, V: the next mode.
 // Captured (capture(true), the mouse look of a game): the motion turns the view, a left click is for the program.
 #pragma once
 
@@ -23,11 +19,6 @@ namespace r4::render {
 
 class ViewerSDL {
 public:
-    enum class Preset {
-        MODERN,
-        SGI
-    };
-    Preset preset = Preset::MODERN;
     float sensitivity = 0.25f; // degrees a point of the mouse
     float keyTurn = 90;        // degrees a second, with the arrows
     bool keys = true;          // the keys of the moves
@@ -193,7 +184,7 @@ public:
 
     // the gesture of the drag now, for a help line
     const char *gestureName() const {
-        static const char *names[] = {"", "turn", "pan", "dolly", "roam", "tilt"};
+        static const char *names[] = {"", "turn", "pan", "dolly"};
         return names[(int)drag_];
     }
 
@@ -202,9 +193,7 @@ private:
         NONE,
         ROTATE,
         PAN,
-        DOLLY,
-        ROAM,
-        TILT
+        DOLLY
     };
     int vx_ = 0;
     int vy_ = 0;
@@ -237,18 +226,6 @@ private:
         const bool right = buttons_ & SDL_BUTTON_RMASK;
         const SDL_Keymod mod = SDL_GetModState();
         const bool inspect = v.mode() == Viewer::Mode::INSPECT;
-        if (preset == Preset::SGI) {
-            if (left && middle) {
-                return inspect ? Gesture::DOLLY : Gesture::TILT;
-            }
-            if (middle) {
-                return Gesture::PAN;
-            }
-            if (left) {
-                return inspect ? Gesture::ROTATE : Gesture::ROAM;
-            }
-            return Gesture::NONE;
-        }
         if (left) {
             if (mod & KMOD_SHIFT) {
                 return Gesture::PAN;
@@ -283,30 +260,21 @@ private:
         case Gesture::DOLLY:
             v.dolly(-dy * 0.05f);
             break;
-        case Gesture::ROAM:
-            v.rotate(dx * sensitivity, 0);
-            v.dolly(-dy * 0.05f);
-            break;
-        case Gesture::TILT:
-            v.rotate(0, dy * sensitivity);
-            break;
         case Gesture::NONE:
             break;
         }
     }
 
     void onClick(Viewer &v, float x, float y, int clicks) {
-        const bool seekNow = preset == Preset::SGI || clicks >= 2;
-        if (seekNow) {
+        if (clicks >= 2) {
             setCursor(Gesture::NONE, true);
             v.seek(v.rayAt((x - vx_) / vw_, (y - vy_) / vh_));
-        }
-        if (preset == Preset::MODERN && clicks == 1) {
+        } else {
             report(x, y);
         }
     }
 
-    // ARROW, HAND (turn, roam, tilt), SIZEALL (pan), SIZENS (dolly); seek: CROSSHAIR until the next gesture
+    // ARROW, HAND (turn), SIZEALL (pan), SIZENS (dolly); seek: CROSSHAIR until the next gesture
     void setCursor(Gesture g, bool seek = false) {
         if (!cursors) {
             return;

@@ -79,7 +79,6 @@ int main(int argc, char **argv) {
     viewer.place({0, 0, viewer.eyeHeight + 0.5f}, 0, 0);
     bool showGui = true;
     int mode = 1;
-    int preset = 0;
 
     uint64_t last = SDL_GetPerformanceCounter();
     r4::render::Camera camera;
@@ -105,13 +104,9 @@ int main(int argc, char **argv) {
         if (showGui) {
             r4::ui::Context &gui = win.beginGui();
             gui.beginPanel("town", {0, 0, 260, (float)win.pointHeight}, "town");
-            gui.message(input.preset == r4::render::ViewerSDL::Preset::MODERN ? "left drag: look, Shift drag: step aside\nwheel: forward, double click: go there\nW A S D: move, Shift: run\nF: walk / fly, V: next mode\nR: back to the start, F1: panel" : "left drag: roam, middle: sidle\nleft + middle: tilt, click: go there\nW A S D: move, Shift: run\nF: walk / fly, V: next mode\nR: back to the start, F1: panel");
+            gui.message("left drag: look, Shift drag: step aside\nwheel: forward, double click: go there\nW A S D: move, Shift: run\nF: walk / fly, V: next mode\nR: back to the start, F1: panel");
             if (gui.radio("Mode", mode, {"Inspect", "Walk", "Fly"})) {
                 viewer.setMode((r4::render::Viewer::Mode)mode);
-            }
-            preset = (int)input.preset;
-            if (gui.radio("Mouse", preset, {"Modern", "SGI (3 buttons)"})) {
-                input.preset = (r4::render::ViewerSDL::Preset)preset;
             }
             gui.slider("Speed (m/s)", viewer.speed, 1, 50, "%.1f", true);
             gui.slider("Eye Height", viewer.eyeHeight, 0.5f, 5, "%.2f");

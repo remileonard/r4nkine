@@ -1217,21 +1217,19 @@ float x, y;
 if (input.clicked(x, y)) { /* a selection */ }
 ```
 
-The adapter has two presets. `MODERN` is the default, because a trackpad has no middle button.
+The gestures are for a mouse and for a trackpad, which has no middle button. The guidelines of 1996 use a mouse with three buttons; R4nkine keeps their two models of viewing, not their gestures.
 
-| Input | `MODERN` | `SGI` (three buttons) |
-| --- | --- | --- |
-| Left drag | Turn | `INSPECT`: tumble. `WALK`, `FLY`: roam (up and down: forward and back; left and right: turn). |
-| Shift + left drag | Pan | - |
-| Ctrl + left drag | Dolly | - |
-| Middle drag | Pan | Pan, or a step to the side |
-| Left + middle drag | - | `INSPECT`: dolly. `WALK`, `FLY`: tilt the head. |
-| Right drag | `INSPECT`: pan. `WALK`, `FLY`: turn the head. | Not used (a menu) |
-| Wheel, two fingers | Dolly | Dolly |
-| Click | For the program (`clicked`) | Seek |
-| Double click | Seek | Seek |
+| Input | Gesture |
+| --- | --- |
+| Left drag | Turn |
+| Shift + left drag, middle drag | Pan |
+| Ctrl + left drag | Dolly |
+| Right drag | `INSPECT`: pan. `WALK`, `FLY`: turn the head. |
+| Wheel, two fingers | Dolly |
+| Click | For the program (`clicked`) |
+| Double click | Seek |
 
-The keys are the same in the two presets: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn, Home or H goes home, V selects the next mode. The pointer changes with the gesture: a hand to turn, four arrows to pan, two arrows to dolly.
+The keys: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn, Home or H goes home, V selects the next mode. The pointer changes with the gesture: a hand to turn, four arrows to pan, two arrows to dolly.
 
 `capture(true)` gives the mouse look of a game: the pointer is hidden, and the motion turns the view. A left click is then for the program, at the center of the view.
 

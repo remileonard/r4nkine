@@ -331,10 +331,6 @@ int main(int argc, char **argv) {
             if (gui.radio("View", mode, {"Inspect", "Walk", "Fly"})) {
                 viewer.setMode((render::Viewer::Mode)mode);
             }
-            int preset = (int)input.preset;
-            if (gui.radio("Mouse", preset, {"Modern", "SGI (3 buttons)"})) {
-                input.preset = (render::ViewerSDL::Preset)preset;
-            }
             gui.toggle("Hit the Ground (G)", hitGround);
             gui.columns(2);
             if (gui.button("Remove (X)", selected > 0)) {
