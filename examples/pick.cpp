@@ -1,14 +1,17 @@
 // pick - the ISECT queries: a ray from the view selects a cube in a pyramid of 100 cubes. The ray goes from the eye through the
-// cross at the center of the view; a laser from the hand shows it, and a plate on the face hit shows the normal.
-// The mouse: a click in the view takes the mouse, which then turns the view (a mouse or a trackpad); then the left button selects
-// or deselects the cube aimed at. Tab or Esc frees the mouse for the panel. The right button drags the view too.
-// Keys: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn the view, E selects,
-// X removes the selected cubes, R builds the pyramid again, G: the ground is hit or not (the mask of the query),
-// F1 shows or hides the panel, Esc frees the mouse, else quits.
+// pointer (or through the cross at the center when the mouse turns the view); a laser from the hand shows it, and a plate on the
+// face hit shows the normal. The view: the standard viewer (r4/render/viewer.h, viewer_sdl.h), FLY by default.
+// The mouse: a click selects or deselects the cube aimed at, a left drag turns the view, a double click goes there, the wheel goes
+// forward. Tab: the mouse turns the view (a game), the cross aims, a click selects; Tab or Esc frees it.
+// Keys: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn the view, V: the next view
+// (Inspect, Walk, Fly), H: home, E selects, X removes the selected cubes, R builds the pyramid again, G: the ground is hit or not
+// (the mask of the query), F1 shows or hides the panel, Esc frees the mouse, else quits.
 #include "common/example.h"
 #include "common/shapes.h"
 
 #include "r4/render/renderer.h"
+#include "r4/render/viewer.h"
+#include "r4/render/viewer_sdl.h"
 #include "r4/scene/isect.h"
 #include "r4/scene/node.h"
 #include "r4/ui/ui.h"
@@ -155,20 +158,17 @@ int main(int argc, char **argv) {
     plate->addDrawable({renderer.uploadMesh(example::box({0.3f, 0.3f, 0.02f})), plain(renderer, {0.1f, 0.6f, 0.9f, 1}, {0.1f, 0.5f, 0.8f})});
     tools->addChild(plate);
 
-    Vec3 eye{0, -14, 4.5f};
-    float yaw = 0;
-    float pitch = -11;
+    // the standard viewer: FLY by default; the seek (double click) and the walk use the ISECT queries of the graph
+    render::Viewer viewer;
+    render::ViewerSDL input;
+    viewer.world = root.get();
+    viewer.zfar = 500;
+    viewer.speed = 5;
+    viewer.setMode(render::Viewer::Mode::FLY);
+    viewer.place({0, -14, 4.5f}, 0, -11);
     float rayLength = 100;
     bool hitGround = true;
     bool showGui = true;
-    bool looking = false;
-    bool captured = false; // the mouse turns the view
-    float sensitivity = 0.15f;
-    auto capture = [&](bool on) {
-        captured = on;
-        looking = false;
-        SDL_SetRelativeMouseMode(on ? SDL_TRUE : SDL_FALSE);
-    };
     win.escapeQuits = false;
     bool pickNow = false;
     int aimed = -1;
@@ -203,84 +203,66 @@ int main(int argc, char **argv) {
     double queryUs = 0;
     size_t through = 0;
     while (win.poll([&](const SDL_Event &e) {
-        const bool overGui = !captured && showGui && win.gui->wantsMouse();
-        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_RIGHT && !overGui) {
-            looking = true;
-        } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_RIGHT) {
-            looking = false;
-        } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && !overGui) {
-            // the first click takes the mouse, the next ones select
-            if (captured) {
-                pickNow = true;
-            } else {
-                capture(true);
-            }
-        } else if (e.type == SDL_MOUSEMOTION && (captured || looking)) {
-            yaw -= e.motion.xrel * sensitivity;
-            pitch = std::clamp(pitch - e.motion.yrel * sensitivity, -85.0f, 85.0f);
-        } else if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-            capture(false);
-        } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        const bool overGui = !input.captured() && showGui && win.gui->wantsMouse();
+        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             switch (e.key.keysym.scancode) {
             case SDL_SCANCODE_TAB:
-                capture(!captured);
-                break;
+                input.capture(!input.captured());
+                return;
             case SDL_SCANCODE_ESCAPE:
-                if (captured) {
-                    capture(false);
+                if (input.captured()) {
+                    input.capture(false);
                 } else {
                     win.quit = true;
                 }
-                break;
+                return;
             case SDL_SCANCODE_E:
             case SDL_SCANCODE_RETURN:
                 pickNow = true;
-                break;
+                return;
             case SDL_SCANCODE_X:
             case SDL_SCANCODE_DELETE:
                 removeSelected();
-                break;
+                return;
             case SDL_SCANCODE_R:
                 rebuild();
-                break;
+                return;
             case SDL_SCANCODE_G:
                 hitGround = !hitGround;
-                break;
+                return;
             case SDL_SCANCODE_F1:
                 showGui = !showGui;
-                break;
+                return;
             default:
                 break;
             }
         }
+        input.handle(e, viewer, overGui);
     })) {
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min((float)(now - last) / (float)SDL_GetPerformanceFrequency(), 0.1f);
         last = now;
 
-        // the camera: a free view
-        const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-        yaw += ((keys[SDL_SCANCODE_LEFT] ? 1 : 0) - (keys[SDL_SCANCODE_RIGHT] ? 1 : 0)) * 70 * dt;
-        pitch = std::clamp(pitch + ((keys[SDL_SCANCODE_UP] ? 1 : 0) - (keys[SDL_SCANCODE_DOWN] ? 1 : 0)) * 50 * dt, -85.0f, 85.0f);
-        const float y = radians(yaw);
-        const float p = radians(pitch);
-        const Vec3 forward{-std::sin(y) * std::cos(p), std::cos(y) * std::cos(p), std::sin(p)};
-        const Vec3 ahead{-std::sin(y), std::cos(y), 0};
-        const Vec3 right{std::cos(y), std::sin(y), 0};
-        Vec3 move{0, 0, 0};
-        move += ahead * (float)(keys[SDL_SCANCODE_W] - keys[SDL_SCANCODE_S]);
-        move += right * (float)(keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A]);
-        move += axes::kUp * (float)(keys[SDL_SCANCODE_SPACE] - keys[SDL_SCANCODE_C]);
-        const float speed = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 16.0f : 5.0f;
-        if (length(move) > 0) {
-            eye += normalize(move) * speed * dt;
-        }
-        camera.lookAt(eye, eye + forward);
-        camera.perspective(60, win.height > 0 ? (float)win.width / win.height : 1, 0.1f, 500);
-
-        // ISECT: the ray from the eye through the center of the view
-        const scene::Segment ray = scene::ray(eye, forward, rayLength);
+        input.setViewport(0, 0, win.pointWidth, win.pointHeight);
         const uint32_t mask = kCubes | (hitGround ? kGround : 0);
+        viewer.isectMask = mask;
+        input.update(viewer, dt);
+        viewer.apply(camera, win.height > 0 ? (float)win.width / win.height : 1);
+        float clickX;
+        float clickY;
+        if (input.clicked(clickX, clickY)) {
+            pickNow = true;
+        }
+        const Vec3 forward = viewer.forward();
+        const Vec3 right = viewer.right();
+        const Vec3 eye = viewer.eye();
+
+        // ISECT: the ray from the eye through the pointer, or through the center of the view when the mouse turns the view
+        int mx;
+        int my;
+        SDL_GetMouseState(&mx, &my);
+        const bool atPointer = !input.captured() && !(showGui && win.gui->wantsMouse()) && win.pointWidth > 0 && win.pointHeight > 0;
+        const scene::Segment ray = atPointer ? viewer.rayAt((float)mx / win.pointWidth, (float)my / win.pointHeight, rayLength) : scene::ray(eye, forward, rayLength);
         auto t0 = std::chrono::steady_clock::now();
         found = scene::intersect(*root, ray, hit, mask);
         auto t1 = std::chrono::steady_clock::now();
@@ -315,8 +297,8 @@ int main(int argc, char **argv) {
         ui::Context &gui = win.beginGui();
         if (showGui) {
             gui.beginPanel("pick", {0, 0, 270, (float)win.pointHeight}, "pick (ISECT)");
-            gui.message("The ray goes from the eye through the cross.\nClick in the view: the mouse turns the view,\nthen the left button or E selects.\n"
-                        "Tab or Esc: the mouse for the panel.\nW A S D, Space, C: move.\nX: remove the selected cubes.\nR: build again. G: the ground.");
+            gui.message("The ray goes from the eye through the pointer.\nClick: select. Left drag: turn the view.\nDouble click: go there. Wheel: forward.\n"
+                        "Tab: the mouse turns the view (Esc frees it).\nW A S D, Space, C: move. V: next view.\nX: remove the selected cubes.\nR: build again. G: the ground.");
             int selected = 0;
             for (const Cube &c : cubes) {
                 selected += c.selected;
@@ -344,7 +326,15 @@ int main(int argc, char **argv) {
             rows.push_back({"Cubes", line});
             gui.table(rows);
             gui.slider("Ray Length", rayLength, 2, 300, "%.0f m", true);
-            gui.slider("Mouse Look", sensitivity, 0.03f, 0.6f, "%.2f deg/pixel", true);
+            gui.slider("Mouse Look", input.sensitivity, 0.03f, 0.6f, "%.2f deg/pixel", true);
+            int mode = (int)viewer.mode();
+            if (gui.radio("View", mode, {"Inspect", "Walk", "Fly"})) {
+                viewer.setMode((render::Viewer::Mode)mode);
+            }
+            int preset = (int)input.preset;
+            if (gui.radio("Mouse", preset, {"Modern", "SGI (3 buttons)"})) {
+                input.preset = (render::ViewerSDL::Preset)preset;
+            }
             gui.toggle("Hit the Ground (G)", hitGround);
             gui.columns(2);
             if (gui.button("Remove (X)", selected > 0)) {
@@ -362,16 +352,18 @@ int main(int argc, char **argv) {
             }
             gui.endPanel();
         }
-        // the cross at the center of the view
+        // the cross at the center of the view when the mouse turns it
         const float cx = win.pointWidth * 0.5f;
         const float cy = win.pointHeight * 0.5f;
         gui.beginCanvas("cross", {0, 0, (float)win.pointWidth, (float)win.pointHeight});
-        const ui::Color cross = found ? ui::Color::rgb(1, 0.9f, 0.2f) : ui::Color::rgb(1, 1, 1, 0.8f);
-        gui.line(cx - 10, cy, cx - 3, cy, cross, 2);
-        gui.line(cx + 3, cy, cx + 10, cy, cross, 2);
-        gui.line(cx, cy - 10, cx, cy - 3, cross, 2);
-        gui.line(cx, cy + 3, cx, cy + 10, cross, 2);
-        const char *hint = captured ? "Tab or Esc: free the mouse" : "Click in the view to look with the mouse";
+        if (input.captured()) {
+            const ui::Color cross = found ? ui::Color::rgb(1, 0.9f, 0.2f) : ui::Color::rgb(1, 1, 1, 0.8f);
+            gui.line(cx - 10, cy, cx - 3, cy, cross, 2);
+            gui.line(cx + 3, cy, cx + 10, cy, cross, 2);
+            gui.line(cx, cy - 10, cx, cy - 3, cross, 2);
+            gui.line(cx, cy + 3, cx, cy + 10, cross, 2);
+        }
+        const char *hint = input.captured() ? "Tab or Esc: free the mouse" : "Tab: turn the view with the mouse (a game)";
         gui.text(cx - gui.textWidth(hint) * 0.5f, win.pointHeight - 28.0f, hint, ui::Color::rgb(1, 1, 1, 0.85f));
         gui.endCanvas();
         win.endGui();

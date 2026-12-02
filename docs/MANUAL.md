@@ -25,7 +25,7 @@ This guide is written in Simplified Technical English (ASD-STE100).
 - Part IV: Other libraries
   - [11. The raster library](#11-the-raster-library)
   - [12. The user interface](#12-the-user-interface)
-  - [13. Navigation with the orbit camera](#13-navigation-with-the-orbit-camera)
+  - [13. Navigation: the standard viewer](#13-navigation-the-standard-viewer)
   - [14. Virtual reality](#14-virtual-reality)
 - Part V: Tools and examples
   - [15. The viewer r4fly](#15-the-viewer-r4fly)
@@ -158,7 +158,7 @@ All parts of the library are in the namespace `r4`. Each part has its own namesp
 | `r4::axes` | Axis vectors and conversions of the axes |
 | `r4::assets` | `Model`, `Mesh`, `Material`, `Image`, `loadModel` |
 | `r4::scene` | `Node`, `Group`, `Geode`, `Switch`, `LOD`, `Billboard`, `Instancer`, `Trigger` |
-| `r4::render` | `Renderer`, `Camera`, `Environment`, `RenderOptions`, `Overlay`, `PostProcess`, `Orbit` |
+| `r4::render` | `Renderer`, `Camera`, `Environment`, `RenderOptions`, `Overlay`, `PostProcess`, `Viewer`, `ViewerSDL`, `Orbit` |
 | `r4::gpu` | `Device`, `createGLDevice` |
 | `r4::raster` | `Surface`, `Palette`, `Font` |
 | `r4::ui` | `Context`, `Input`, `Rect` |
@@ -1161,7 +1161,108 @@ gui.beginFrame(width, height, input, 2.0f);
 
 ---
 
-## 13. Navigation with the orbit camera
+## 13. Navigation: the standard viewer
+
+### 13.1 The two models of viewing
+
+The class `r4::render::Viewer` (`r4/render/viewer.h`) is the standard viewer of R4nkine. It uses the 3D guidelines of Indigo Magic (SGI, 1996). These guidelines give two models of viewing. Do not mix them in one mode, because the same gesture moves the image in opposite directions.
+
+| Mode | The model of the user | The view turns about |
+| --- | --- | --- |
+| `INSPECT` | The user holds the scene and turns it, as an object in the hand. Use it for a model or an object. | the target |
+| `WALK` | The world is fixed. The user walks in it. The eye stays at `eyeHeight` above the ground, climbs the steps up to `stepHeight`, and the walls stop it. | the eye |
+| `FLY` | The world is fixed. The user flies in it, through the walls. | the eye |
+
+In the code, the camera always moves. The modes change only the point about which the view turns, and the direction of the gestures.
+
+### 13.2 The gestures
+
+The gestures do not depend on the device. An adapter calls them:
+
+| Gesture | `INSPECT` | `WALK` and `FLY` |
+| --- | --- | --- |
+| `rotate(dx, dy)` | Turns the scene about the target (a turntable, or a free trackball when `turntable` is false). | Turns the head. |
+| `pan(dx, dy)` | Moves the scene in the plane of the view. | A step to the side, and an elevator (`WALK`: no elevator). |
+| `dolly(steps)` | Moves the eye to the target. | Goes forward. |
+| `move(axes, run)` | Moves the eye and the target together (the held keys). | Moves the eye (the held keys). |
+| `seek(ray)` | The point hit becomes the target, half as far. | Goes half of the way to the point hit, and looks at it. |
+| `teleport(point)` | The point becomes the target. | The feet go to the point. |
+| `turnAbout(pivot, degrees)` | Turns the view about a vertical axis through `pivot`. | Same. |
+
+`seek` and `WALK` use ISECT queries (section 5.3) of `viewer.world`, with `viewer.isectMask`. Without `world`, `seek` does nothing and `WALK` does not follow the ground.
+
+```cpp
+r4::render::Viewer viewer;
+viewer.world = root.get();
+viewer.frame(root->bounds());        // INSPECT, the home view
+// each frame:
+viewer.update(dt);                   // the seek, the held keys, the ground of WALK
+viewer.apply(camera, aspect);
+```
+
+`setMode` keeps the view. When the mode changes to `INSPECT`, the target is the point that the eye looks at. `home` goes back to the view of `frame` or `place`. `rayAt(x, y)` gives the ray from the eye through a point of the view, for a selection.
+
+### 13.3 The mouse, the trackpad and the keyboard
+
+The header `r4/render/viewer_sdl.h` connects SDL2 to the viewer. R4nkine does not link SDL. Include this header only in a program that uses SDL2.
+
+```cpp
+r4::render::ViewerSDL input;
+// in the loop of the events:
+input.handle(event, viewer, gui.wantsMouse());
+// each frame:
+input.setViewport(0, 0, windowWidth, windowHeight);   // in points
+input.update(viewer, dt);                              // the held keys, then viewer.update
+float x, y;
+if (input.clicked(x, y)) { /* a selection */ }
+```
+
+The adapter has two presets. `MODERN` is the default, because a trackpad has no middle button.
+
+| Input | `MODERN` | `SGI` (three buttons) |
+| --- | --- | --- |
+| Left drag | Turn | `INSPECT`: tumble. `WALK`, `FLY`: roam (up and down: forward and back; left and right: turn). |
+| Shift + left drag | Pan | - |
+| Ctrl + left drag | Dolly | - |
+| Middle drag | Pan | Pan, or a step to the side |
+| Left + middle drag | - | `INSPECT`: dolly. `WALK`, `FLY`: tilt the head. |
+| Right drag | `INSPECT`: pan. `WALK`, `FLY`: turn the head. | Not used (a menu) |
+| Wheel, two fingers | Dolly | Dolly |
+| Click | For the program (`clicked`) | Seek |
+| Double click | Seek | Seek |
+
+The keys are the same in the two presets: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn, Home or H goes home, V selects the next mode. The pointer changes with the gesture: a hand to turn, four arrows to pan, two arrows to dolly.
+
+`capture(true)` gives the mouse look of a game: the pointer is hidden, and the motion turns the view. A left click is then for the program, at the center of the view.
+
+### 13.4 The VR controllers
+
+The header `r4/xr/xr_viewer.h` (library `r4nkine_xr`) connects the VR controllers to the viewer. The headset gives the head. The viewer places the tracking space (`trackingOrigin`), and the gestures move it. `vrScale` makes the user larger or smaller than the world.
+
+| Input | `WALK` and `FLY` | `INSPECT` |
+| --- | --- | --- |
+| Left stick | Moves where the head looks. The left trigger moves faster. | - |
+| Right stick, left and right | A turn by steps of `snapAngle` about the head | - |
+| Right stick, up and down | `FLY`: up and down | - |
+| Right trigger | Held: a ray from the right hand. Released: a teleport to the point hit. | - |
+| Grip of one hand | `FLY`: holds the world and moves it | Holds the world and moves it |
+| Grips of the two hands | `FLY`: moves, turns and scales the world | Moves, turns and scales the world. The hands apart make the world larger. |
+| B or Y | Home | Home |
+| X | The next mode | The next mode |
+
+In `INSPECT`, the user holds the scene in the hands, as in the model of the guidelines.
+
+```cpp
+r4::xr::ViewerControls controls;
+// each frame, after beginFrame:
+controls.update(*session, viewer, dt);
+viewer.update(dt);
+session->setOrigin(viewer.trackingOrigin());
+```
+
+`aiming()` and `aim()` give the ray of the teleport, so that the program can show it.
+
+### 13.5 The orbit camera
 
 The class `r4::render::Orbit` turns a camera around a point. The user moves the view with the mouse. The orbit uses the same method as the trackball of perfly.
 

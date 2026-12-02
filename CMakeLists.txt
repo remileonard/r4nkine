@@ -52,6 +52,7 @@ add_library(r4nkine
     src/scene/node.cpp
     src/scene/isect.cpp
     src/render/renderer.cpp
+    src/render/viewer.cpp
     src/ui/ui.cpp
     src/ui/font_data.cpp
     src/ui/controls.cpp
@@ -91,7 +92,7 @@ if(R4_BUILD_XR)
     find_package(OpenXR CONFIG QUIET)
 endif()
 if(R4_BUILD_XR AND OpenXR_FOUND)
-    add_library(r4nkine_xr src/xr/xr_session.cpp)
+    add_library(r4nkine_xr src/xr/xr_session.cpp src/xr/xr_viewer.cpp)
     add_library(r4nkine::r4nkine_xr ALIAS r4nkine_xr)
     target_link_libraries(r4nkine_xr PUBLIC r4nkine PRIVATE OpenXR::headers OpenXR::openxr_loader)
     if(WIN32)

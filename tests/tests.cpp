@@ -6,6 +6,7 @@
 #include "r4/math.h"
 #include "r4/raster/raster.h"
 #include "r4/render/renderer.h"
+#include "r4/render/viewer.h"
 #include "r4/scene/isect.h"
 #include "r4/scene/node.h"
 
@@ -767,6 +768,99 @@ static void testIsect() {
     CHECK(same == kSegments && hits > 50);
 }
 
+static void testViewer() {
+    using Mode = render::Viewer::Mode;
+    auto cube = isectCube();
+    // a ground of 100 x 100 at z = 0, a step of 0.3 at y in [5, 15], a wall of 3 m at y = 20
+    auto root = scene::make<scene::Group>();
+    root->addChild(isectGeode(cube, translate({0, 0, -0.5f}) * scale({100, 100, 1}), "ground"));
+    root->addChild(isectGeode(cube, translate({0, 10, 0.15f}) * scale({100, 10, 0.3f}), "step"));
+    root->addChild(isectGeode(cube, translate({0, 20.5f, 1.5f}) * scale({100, 1, 3}), "wall"));
+
+    render::Viewer v;
+    v.world = root.get();
+    v.frame({{0, 0, 1}, 2}, 0, 0);
+    CHECK(v.mode() == Mode::INSPECT && near(v.target(), {0, 0, 1}, 1e-3f) && near(v.heading(), 0) && near(v.pitch(), 0));
+    // INSPECT turns about the target
+    v.rotate(90, 0);
+    CHECK(near(v.target(), {0, 0, 1}, 1e-3f) && near(v.heading(), -90, 1e-3f) && near(v.eye().x, -v.distance(), 1e-3f));
+    const float d = v.distance();
+    v.dolly(2);
+    CHECK(v.distance() < d && near(v.target(), {0, 0, 1}, 1e-3f));
+    v.home();
+    CHECK(near(v.heading(), 0) && near(v.distance(), d, 1e-3f));
+    // a pan moves the target in the plane of the view
+    v.pan(0.5f, 0);
+    CHECK(v.target().x < -0.1f && near(v.target().y, 0, 1e-3f) && near(v.target().z, 1, 1e-3f));
+    v.home();
+
+    // FLY turns about the eye
+    v.setMode(Mode::FLY);
+    const Vec3 eye = v.eye();
+    v.rotate(30, -10);
+    CHECK(near(v.eye(), eye) && near(v.heading(), -30, 1e-3f) && near(v.pitch(), 10, 1e-3f));
+    v.rotate(0, -200);
+    CHECK(v.pitch() <= 89.01f);
+    // the ray at the center is the line of sight
+    render::Camera camera;
+    v.apply(camera, 1.5f);
+    scene::Segment r = v.rayAt(0.5f, 0.5f, 10);
+    CHECK(near(normalize(r.end - r.start), v.forward()) && near(r.start, v.eye()));
+    // keys: forward at the speed
+    v.place({0, 0, 5}, 0, 0);
+    v.move({0, 1, 0});
+    v.update(0.5f);
+    v.move({0, 0, 0});
+    CHECK(near(v.eye(), {0, v.speed * 0.5f, 5}, 1e-3f));
+
+    // seek: half of the way to the point, looking at it, after the time of the seek
+    v.place({0, 0, 5}, 0, 0);
+    v.seekTo({0, 10, 5});
+    CHECK(v.seeking());
+    for (int i = 0; i < 30; i++) {
+        v.update(0.05f);
+    }
+    CHECK(!v.seeking() && near(v.eye(), {0, 5, 5}, 1e-3f) && near(v.heading(), 0, 1e-2f));
+    // seek with a ray: ISECT of the world, the ground under the eye
+    v.place({0, 0, 5}, 0, -90);
+    CHECK(v.seek(scene::ray(v.eye(), {0, 0, -1}, 100)));
+    for (int i = 0; i < 30; i++) {
+        v.update(0.05f);
+    }
+    CHECK(near(v.eye(), {0, 0, 2.5f}, 1e-3f));
+
+    // WALK: on the ground, up the step, stopped by the wall
+    v.setMode(Mode::WALK);
+    v.place({0, 0, 10}, 0, 0);
+    CHECK(near(v.eye().z, v.eyeHeight, 1e-3f));
+    for (int i = 0; i < 100; i++) {
+        v.step({0, 0.25f, 0});
+        if (i == 30) {
+            CHECK(near(v.eye().z, 0.3f + v.eyeHeight, 1e-3f)); // y 7.75: on the step
+        }
+    }
+    CHECK(v.eye().y < 20 - v.bodyRadius + 0.01f && v.eye().y > 19 - v.bodyRadius && near(v.eye().z, v.eyeHeight, 1e-3f));
+    // along the wall: x still moves
+    const float x = v.eye().x;
+    v.step({1, 0.25f, 0});
+    CHECK(near(v.eye().x, x + 1, 1e-3f));
+    // to INSPECT: the target is the point looked at (the wall)
+    v.setMode(Mode::INSPECT);
+    CHECK(near(v.target().y, 20, 1e-2f));
+
+    // turnAbout keeps the pivot and turns the heading; the tracking space is under the eye, turned to the heading
+    v.setMode(Mode::FLY);
+    v.place({3, 0, 2}, 0, 0);
+    v.turnAbout({3, 1, 2}, 90);
+    CHECK(near(v.eye(), {4, 1, 2}, 1e-3f) && near(v.heading(), 90, 1e-3f));
+    v.vrScale = 2;
+    const Mat4 o = v.trackingOrigin();
+    CHECK(near(transformPoint(o, {0, 0, 0}), v.eye() - axes::kUp * v.eyeHeight, 1e-3f));
+    CHECK(near(normalize(transformVector(o, {0, 0, -1})), v.forward(), 1e-3f) && near(length(transformVector(o, {0, 1, 0})), 2, 1e-3f));
+    v.teleport({10, 10, 0});
+    CHECK(near(v.eye(), {10, 10, v.eyeHeight}, 1e-3f));
+}
+
 int main(int argc, char **argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/data";
     testMath();
@@ -776,6 +870,7 @@ int main(int argc, char **argv) {
     testBounds();
     testScene();
     testIsect();
+    testViewer();
     testLoaders(dir);
     testLegacyFormats(dir);
     testStep2(dir);

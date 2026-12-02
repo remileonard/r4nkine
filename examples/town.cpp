@@ -1,15 +1,15 @@
 // town - a walk in the OpenFlight town of data/openflight. Usage: town [file.flt], ville_with_sky.flt by default.
-// Keys: W A S D (Z Q S D on AZERTY) or the arrows move, the left button drags the view, Shift runs, F walks or flies,
-// Space and C go up and down when flying (through the walls), R walks again from the center, F1 shows or hides the panel, Esc quits.
-// On foot, the eye follows the ground and the walls stop it: ISECT queries of the graph (r4/scene/isect.h).
+// The standard viewer (r4/render/viewer.h) in WALK: the eye follows the ground and the walls stop it (ISECT queries of the graph).
+// The mouse and the keys: r4/render/viewer_sdl.h (left drag: look, double click: go there, W A S D (Z Q S D on AZERTY): move,
+// Shift: run, Space and C: up and down when flying). F walks or flies, V: the next mode (Inspect, Walk, Fly), R back to the start,
+// F1 shows or hides the panel, Esc quits.
 #include "common/example.h"
 
 #include "r4/assets/model.h"
 #include "r4/render/renderer.h"
-#include "r4/scene/isect.h"
+#include "r4/render/viewer.h"
+#include "r4/render/viewer_sdl.h"
 #include "r4/scene/node.h"
-
-#include <chrono>
 
 #include <vector>
 
@@ -70,153 +70,65 @@ int main(int argc, char **argv) {
     root->addChild(renderer.upload(*model));
     std::printf("town: %s\n", path.c_str());
 
-    const float radius = 0.4f; // the body against the walls
-    const float step = 0.6f;   // the steps it climbs
-    r4::Vec3 start{0, 0, 0};
-    float eyeHeight = 1.7f;
-    float speed = 4;
-    float fov = 60;
-    bool flying = false;
+    // the standard viewer: WALK on the ground of the graph (ISECT), FLY, or INSPECT the town
+    r4::render::Viewer viewer;
+    r4::render::ViewerSDL input;
+    viewer.world = root.get();
+    viewer.zfar = 6000;
+    viewer.setMode(r4::render::Viewer::Mode::WALK);
+    viewer.place({0, 0, viewer.eyeHeight + 0.5f}, 0, 0);
     bool showGui = true;
-    bool looking = false;
-    float yaw = 0;
-    float pitch = 0;
-    r4::Vec3 feet = start;
-    // the distance along dir (unit) to the nearest triangle of the graph, up to reach; reach when nothing is hit
-    double isectUs = 0; // the time of the queries of the frame
-    int isectQueries = 0;
-    auto cast = [&](r4::Vec3 from, r4::Vec3 dir, float reach) {
-        auto t0 = std::chrono::steady_clock::now();
-        r4::scene::Hit hit;
-        bool found = r4::scene::intersect(*root, r4::scene::ray(from, dir, reach), hit);
-        isectUs += std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
-        isectQueries++;
-        return found ? hit.distance : reach;
-    };
-    auto ground = [&](r4::Vec3 at, float above) {
-        float d = cast(at + r4::Vec3{0, 0, above}, {0, 0, -1}, 10000);
-        return at.z + above - d;
-    };
-    auto reset = [&]() {
-        feet = start;
-        feet.z = ground(start, 1000);
-        flying = false;
-        yaw = 0;
-        pitch = 0;
-    };
-    reset();
+    int mode = 1;
+    int preset = 0;
 
     uint64_t last = SDL_GetPerformanceCounter();
     r4::render::Camera camera;
     while (win.poll([&](const SDL_Event &e) {
-        if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && !(showGui && win.gui->wantsMouse())) {
-            looking = true;
-        } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
-            looking = false;
-        } else if (e.type == SDL_MOUSEMOTION && looking) {
-            yaw -= e.motion.xrel * 0.25f;
-            pitch = std::clamp(pitch - e.motion.yrel * 0.25f, -85.0f, 85.0f);
-        } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
             if (e.key.keysym.scancode == SDL_SCANCODE_F) {
-                flying = !flying;
+                viewer.setMode(viewer.mode() == r4::render::Viewer::Mode::FLY ? r4::render::Viewer::Mode::WALK : r4::render::Viewer::Mode::FLY);
             } else if (e.key.keysym.scancode == SDL_SCANCODE_R) {
-                reset();
+                viewer.home();
             } else if (e.key.keysym.sym == SDLK_F1) {
                 showGui = !showGui;
             }
         }
+        input.handle(e, viewer, showGui && win.gui->wantsMouse());
     })) {
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min((float)(now - last) / (float)SDL_GetPerformanceFrequency(), 0.1f);
         last = now;
-        isectUs = 0;
-        isectQueries = 0;
-
-        const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-        if (keys[SDL_SCANCODE_LEFT]) {
-            yaw += 90 * dt;
-        }
-        if (keys[SDL_SCANCODE_RIGHT]) {
-            yaw -= 90 * dt;
-        }
-        float y = r4::radians(yaw);
-        r4::Vec3 ahead{-std::sin(y), std::cos(y), 0};
-        r4::Vec3 right{std::cos(y), std::sin(y), 0};
-        r4::Vec3 move{0, 0, 0};
-        if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) {
-            move += ahead;
-        }
-        if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) {
-            move -= ahead;
-        }
-        if (keys[SDL_SCANCODE_D]) {
-            move += right;
-        }
-        if (keys[SDL_SCANCODE_A]) {
-            move -= right;
-        }
-        float run = (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT]) ? 4.0f : 1.0f;
-        if (r4::length(move) > 0) {
-            move = r4::normalize(move) * speed * run * dt;
-        }
-        if (flying) {
-            if (keys[SDL_SCANCODE_SPACE]) {
-                feet.z += speed * run * dt;
-            }
-            if (keys[SDL_SCANCODE_C]) {
-                feet.z -= speed * run * dt;
-            }
-            feet += move;
-        } else {
-            // each axis alone, so that the body slides along a wall
-            for (int axis = 0; axis < 2; axis++) {
-                float d = move[axis];
-                if (d == 0) {
-                    continue;
-                }
-                r4::Vec3 dir{0, 0, 0};
-                dir[axis] = d > 0 ? 1.0f : -1.0f;
-                float reach = std::fabs(d) + radius;
-                float knee = cast(feet + r4::Vec3{0, 0, step}, dir, reach);
-                float chest = cast(feet + r4::Vec3{0, 0, eyeHeight * 0.8f}, dir, reach);
-                if (std::min(knee, chest) >= reach) {
-                    feet[axis] += d;
-                }
-            }
-            feet.z = ground(feet, step);
-        }
+        input.setViewport(0, 0, win.pointWidth, win.pointHeight);
+        input.update(viewer, dt);
+        mode = (int)viewer.mode();
 
         if (showGui) {
             r4::ui::Context &gui = win.beginGui();
             gui.beginPanel("town", {0, 0, 260, (float)win.pointHeight}, "town");
-            gui.message("W A S D / arrows: move");
-            gui.message("left drag: look, Shift: run");
-            gui.message("F: walk / fly, Space C: up down");
-            gui.message("R: center, F1: panel");
-            gui.toggle("Fly", flying);
-            gui.slider("Speed (m/s)", speed, 1, 50, "%.1f", true);
-            gui.slider("Eye Height", eyeHeight, 0.5f, 5, "%.2f");
-            gui.slider("Field of View", fov, 30, 100, "%.0f");
+            gui.message(input.preset == r4::render::ViewerSDL::Preset::MODERN ? "left drag: look, Shift drag: step aside\nwheel: forward, double click: go there\nW A S D: move, Shift: run\nF: walk / fly, V: next mode\nR: back to the start, F1: panel" : "left drag: roam, middle: sidle\nleft + middle: tilt, click: go there\nW A S D: move, Shift: run\nF: walk / fly, V: next mode\nR: back to the start, F1: panel");
+            if (gui.radio("Mode", mode, {"Inspect", "Walk", "Fly"})) {
+                viewer.setMode((r4::render::Viewer::Mode)mode);
+            }
+            preset = (int)input.preset;
+            if (gui.radio("Mouse", preset, {"Modern", "SGI (3 buttons)"})) {
+                input.preset = (r4::render::ViewerSDL::Preset)preset;
+            }
+            gui.slider("Speed (m/s)", viewer.speed, 1, 50, "%.1f", true);
+            gui.slider("Eye Height", viewer.eyeHeight, 0.5f, 5, "%.2f");
+            gui.slider("Field of View", viewer.fov, 30, 100, "%.0f");
             gui.columns(2);
             gui.toggle("Shadows", renderer.options().shadows);
             gui.toggle("Fog", env.fog);
             gui.columns(1);
-            if (gui.button("Back to Center")) {
-                reset();
+            if (gui.button("Back to the Start")) {
+                viewer.home();
             }
-            gui.message(fmtPosition(feet).c_str());
-            char text[64];
-            std::snprintf(text, sizeof text, "ISECT: %d queries, %.0f us", isectQueries, isectUs);
-            gui.message(text);
+            gui.message(fmtPosition(viewer.eye() - r4::Vec3{0, 0, viewer.eyeHeight}).c_str());
             gui.endPanel();
             win.endGui();
         }
 
-        float p = r4::radians(pitch);
-        r4::Vec3 eye = feet + r4::Vec3{0, 0, eyeHeight};
-        r4::Vec3 look = ahead * std::cos(p) + r4::Vec3{0, 0, std::sin(p)};
-        camera.lookAt(eye, eye + look);
-        camera.perspective(fov, win.height > 0 ? (float)win.width / win.height : 1, 0.1f, 6000);
+        viewer.apply(camera, win.height > 0 ? (float)win.width / win.height : 1);
         renderer.render(*root, camera, 0, 0, win.width, win.height);
         if (showGui) {
             win.drawGui();
