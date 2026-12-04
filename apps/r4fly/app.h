@@ -3,9 +3,10 @@
 
 #include "r4/assets/model.h"
 #include "r4/gpu/device.h"
-#include "r4/render/orbit.h"
 #include "r4/render/postprocess.h"
 #include "r4/render/renderer.h"
+#include "r4/render/viewer.h"
+#include "r4/render/viewer_sdl.h"
 #include "r4/scene/node.h"
 #include "r4/ui/ui.h"
 
@@ -22,73 +23,6 @@ namespace r4fly {
 
 using namespace r4;
 
-// left button turns, wheel zooms, right button moves the center in the plane of the view
-struct Trackball {
-    Vec3 center;
-    float radius = 1;
-    float distance = 3;
-    // read from the orbit and written back when moved
-    float heading = 30;
-    float pitch = 25;
-    float roll = 0;
-    Vec3 pan;
-    float fov = 45;
-    bool autoClip = true;
-    float znear = 0.1f;
-    float zfar = 1000;
-    render::Orbit orbit; // the orientation
-    // trackball in the axes of the screen, or turntable about the vertical of the world
-    bool turntable = false;
-
-    void reset(const Sphere &s, float h, float p, float zoom) {
-        center = s.empty() ? Vec3{} : s.center;
-        radius = s.empty() || s.radius <= 0 ? 1 : s.radius;
-        distance = radius * 2.6f / (zoom > 0 ? zoom : 1);
-        setAngles(h, p, 0);
-        pan = {};
-    }
-    void setAngles(float h, float p, float r) {
-        orbit.setAngles(h, p, r);
-        readAngles();
-    }
-    void readAngles() {
-        orbit.angles(heading, pitch, roll);
-    }
-    void writeAngles() {
-        orbit.setAngles(heading, pitch, roll);
-    }
-    void turn(float dx, float dy) {
-        if (turntable) {
-            heading -= dx;
-            heading -= 360 * std::floor((heading + 180) / 360);
-            pitch = std::min(89.9f, std::max(-89.9f, pitch + dy));
-            writeAngles();
-        } else {
-            orbit.turn(dx, dy);
-            readAngles();
-        }
-    }
-    Vec3 target() const {
-        return center + pan;
-    }
-    Vec3 eye() const {
-        return target() - orbit.forward() * distance;
-    }
-    void apply(render::Camera &cam, float aspect) {
-        orbit.target = target();
-        orbit.distance = distance;
-        if (autoClip) {
-            znear = std::max(distance - radius * 2, distance * 0.01f);
-            zfar = distance + radius * 4;
-        }
-        orbit.apply(cam, fov, aspect, znear, zfar);
-    }
-    void move(float dx, float dy, int viewHeight) {
-        float k = 2 * distance * std::tan(radians(fov) * 0.5f) / std::max(viewHeight, 1);
-        pan = pan - orbit.right() * (dx * k) + orbit.up() * (dy * k);
-    }
-};
-
 struct LoadedFile {
     std::string path;
     std::shared_ptr<assets::Model> model;
@@ -104,10 +38,15 @@ struct App {
     std::unique_ptr<render::Renderer> renderer;
     std::unique_ptr<render::PostProcess> post; // effects on the frame
     render::Camera camera;
-    Trackball ball;
+    // the standard viewer: INSPECT the models, WALK or FLY in them; the mouse, the trackpad and the keys
+    render::Viewer viewer;
+    render::ViewerSDL viewInput;
     float viewH = 30;
     float viewP = 25;
     float viewZ = 1;
+    // a meter of the first file (its units taken as meters) in the world, where each file has a radius of 1: the eye height, the
+    // speed and the body of WALK and FLY, and the scale of VR, in true meters
+    float meter = 1;
 
     std::shared_ptr<scene::Group> top;    // the models and the overlay
     std::shared_ptr<scene::Group> models; // what is shown
@@ -157,12 +96,20 @@ struct App {
     double lastFrameTime = 0;
     std::string snapRequest; // a capture without the GUI at the next frame
 
-    // the trackball about the models, the reach of the shadows about their size
+    // INSPECT the models from the view of -view, the reach of the shadows about their size
     void resetView() {
-        ball.reset(models->bounds(), viewH, viewP, viewZ);
+        viewer.world = models.get();
+        viewer.frame(models->bounds(), viewH, viewP);
+        viewer.setDistance(viewer.distance() / (viewZ > 0 ? viewZ : 1));
+        viewer.eyeHeight = 1.7f * meter;
+        viewer.stepHeight = 0.6f * meter;
+        viewer.bodyRadius = 0.4f * meter;
+        viewer.speed = 4 * meter;
+        viewer.vrScale = meter;
         if (renderer) {
-            renderer->options().shadowDistance = ball.radius * 4;
-            renderer->options().shadowCasterReach = ball.radius * 2;
+            const float r = viewer.scene().radius;
+            renderer->options().shadowDistance = r * 4;
+            renderer->options().shadowCasterReach = r * 2;
         }
     }
 };

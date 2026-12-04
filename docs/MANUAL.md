@@ -25,7 +25,7 @@ This guide is written in Simplified Technical English (ASD-STE100).
 - Part IV: Other libraries
   - [11. The raster library](#11-the-raster-library)
   - [12. The user interface](#12-the-user-interface)
-  - [13. Navigation with the orbit camera](#13-navigation-with-the-orbit-camera)
+  - [13. Navigation: the standard viewer](#13-navigation-the-standard-viewer)
   - [14. Virtual reality](#14-virtual-reality)
 - Part V: Tools and examples
   - [15. The viewer r4fly](#15-the-viewer-r4fly)
@@ -158,7 +158,7 @@ All parts of the library are in the namespace `r4`. Each part has its own namesp
 | `r4::axes` | Axis vectors and conversions of the axes |
 | `r4::assets` | `Model`, `Mesh`, `Material`, `Image`, `loadModel` |
 | `r4::scene` | `Node`, `Group`, `Geode`, `Switch`, `LOD`, `Billboard`, `Instancer`, `Trigger` |
-| `r4::render` | `Renderer`, `Camera`, `Environment`, `RenderOptions`, `Overlay`, `PostProcess`, `Orbit` |
+| `r4::render` | `Renderer`, `Camera`, `Environment`, `RenderOptions`, `Overlay`, `PostProcess`, `Viewer`, `ViewerSDL`, `Orbit` |
 | `r4::gpu` | `Device`, `createGLDevice` |
 | `r4::raster` | `Surface`, `Palette`, `Font` |
 | `r4::ui` | `Context`, `Input`, `Rect` |
@@ -462,14 +462,14 @@ The renderer uses the bounds for culling. It uses the bounds for the level of de
 
 ## 5. Traversals and callbacks
 
-A traversal walks through the scene graph. Each traversal does one task. Performer has four traversals. R4nkine has three traversals that work now. The fourth traversal is planned.
+A traversal walks through the scene graph. Each traversal does one task. Performer has four traversals. R4nkine has the four traversals.
 
 | Traversal | Who starts it | Task | Status |
 | --- | --- | --- | --- |
 | APP | The program, one time for each simulation step | Runs the callbacks. Sets positions. Checks triggers. | Available |
 | CULL | The renderer, for each camera | Finds the nodes that a camera shows. | Available |
 | DRAW | The renderer | Draws the nodes. | Available |
-| ISECT | A query of the program | Finds the intersections of segments and rays. | Not yet available |
+| ISECT | A query of the program | Finds the intersections of segments and rays. | Available |
 
 ### 5.1 The application traversal
 
@@ -527,7 +527,48 @@ When `freezeCulling` is on, the renderer keeps the eye and the frustum of the fr
 
 The intersection traversal, named ISECT, finds the intersections of segments and rays with the graph. Performer uses this traversal to test for collisions and for the ground height.
 
-R4nkine does not have this traversal yet. The planned design is in [GAME_INTEGRATION.md](GAME_INTEGRATION.md). Until then, the game uses its own ground height check.
+The functions are in `r4/scene/isect.h`:
+
+- `intersect(root, segment, hit, mask)` gives the nearest hit. It returns false when the segment hits nothing.
+- `intersectAll(root, segment, mask)` gives all the hits, from the nearest. When a segment goes through an edge, the two triangles of the edge give one hit.
+- `ray(origin, direction, length)` makes a segment from a ray.
+
+A `Hit` has these fields:
+
+| Field | Value |
+| --- | --- |
+| `point` | The point of the hit. |
+| `normal` | The normal of the face, a unit vector. It points to the start of the segment. |
+| `front` | True when the segment hits the front of the face (the side where the vertices are counterclockwise). |
+| `distance` | The distance from the start of the segment. |
+| `node` | The Geode or the Instancer that has the triangle. |
+| `matrix` | The matrix from the space of the mesh to the space of the query. |
+| `drawable` | The index of the drawable in the Geode, or of the part of the Instancer. |
+| `instance` | For an Instancer: the index of the instance. The matrices come first, then the placements. Else -1. |
+| `triangle` | The index of the triangle in the mesh. |
+
+The results are in the space of the parent of `root`: the query uses the matrix of `root`.
+
+The query uses these rules:
+
+- `faces`, the last argument: `Faces::ALL` (the default) hits the faces from the two sides. `Faces::SHOWN` hits only the faces that the renderer draws: it skips the back of a face when its material is not `doubleSided`. Use `SHOWN` for a click on what the user sees, for example not the near side of a sky dome seen from outside. Use `ALL` for the ground and the walls.
+- It skips a node and its children when `(node.isectMask() & mask) == 0`. The ISECT mask is not the mask of the camera. Thus, a cloud can be shown but not hit (ISECT mask 0). A collision hull can be hit but not shown (camera mask 0).
+- A Switch: the query uses only the active children.
+- A LOD: the query uses only the first child, the most detailed one. The result does not change with the eye.
+- An Instancer: the query uses the first level. The cells of the placements skip the placements that the segment does not cross.
+- A Billboard and its children: the query skips them. A billboard turns to the eye, and a query has no eye.
+- The bounds of the nodes skip the parts of the graph that the segment does not cross.
+
+The triangles: the renderer keeps a copy of the triangles of each mesh that it uploads (`GpuMesh::triangles`). The query uses this copy on the CPU. A mesh of lines or points has no triangles. To save memory, set `RenderOptions::isectTriangles` to false before you upload the meshes that the queries do not use. At the first query of a mesh, R4nkine makes a bounding volume hierarchy of its triangles. A program without a renderer (a server) can make a `GpuMesh` with only its triangles (`TriangleSet`) and its bounds. The renderer does not draw a mesh without indices.
+
+```cpp
+r4::scene::Hit hit;
+if (r4::scene::intersect(*root, r4::scene::ray(eye, forward, 100), hit, kPickMask)) {
+    select(hit.node);
+}
+```
+
+The example `pick` uses these queries. The ground height of the game does not use them yet (refer to [GAME_INTEGRATION.md](GAME_INTEGRATION.md)).
 
 ### 5.4 Trigger volumes
 
@@ -1121,7 +1162,106 @@ gui.beginFrame(width, height, input, 2.0f);
 
 ---
 
-## 13. Navigation with the orbit camera
+## 13. Navigation: the standard viewer
+
+### 13.1 The two models of viewing
+
+The class `r4::render::Viewer` (`r4/render/viewer.h`) is the standard viewer of R4nkine. It uses the 3D guidelines of Indigo Magic (SGI, 1996). These guidelines give two models of viewing. Do not mix them in one mode, because the same gesture moves the image in opposite directions.
+
+| Mode | The model of the user | The view turns about |
+| --- | --- | --- |
+| `INSPECT` | The user holds the scene and turns it, as an object in the hand. Use it for a model or an object. | the target |
+| `WALK` | The world is fixed. The user walks in it. The eye stays at `eyeHeight` above the ground, climbs the steps up to `stepHeight`, and the walls stop it. | the eye |
+| `FLY` | The world is fixed. The user flies in it, through the walls. | the eye |
+
+In the code, the camera always moves. The modes change only the point about which the view turns, and the direction of the gestures.
+
+### 13.2 The gestures
+
+The gestures do not depend on the device. An adapter calls them:
+
+| Gesture | `INSPECT` | `WALK` and `FLY` |
+| --- | --- | --- |
+| `rotate(dx, dy)` | Turns the scene about the target (a turntable, or a free trackball when `turntable` is false). | Turns the head. |
+| `pan(dx, dy)` | Moves the scene in the plane of the view. | A step to the side, and an elevator (`WALK`: no elevator). |
+| `dolly(steps)` | Moves the eye to the target. | Goes forward. |
+| `move(axes, run)` | Moves the eye and the target together (the held keys). | Moves the eye (the held keys). |
+| `seek(ray)` | The point hit becomes the target, half as far. | Goes half of the way to the point hit, and looks at it. |
+| `teleport(point)` | The point becomes the target. | The feet go to the point. |
+| `turnAbout(pivot, degrees)` | Turns the view about a vertical axis through `pivot`. | Same. |
+
+`seek` and `WALK` use ISECT queries (section 5.3) of `viewer.world`, with `viewer.isectMask`. Without `world`, `seek` does nothing and `WALK` does not follow the ground.
+
+```cpp
+r4::render::Viewer viewer;
+viewer.world = root.get();
+viewer.frame(root->bounds());        // INSPECT, the home view
+// each frame:
+viewer.update(dt);                   // the seek, the held keys, the ground of WALK
+viewer.apply(camera, aspect);
+```
+
+`setMode` keeps the view. When the mode changes to `INSPECT`, the target is the point that the eye looks at. `home` goes back to the view of `frame` or `place`. `rayAt(x, y)` gives the ray from the eye through a point of the view, for a selection.
+
+### 13.3 The mouse, the trackpad and the keyboard
+
+The header `r4/render/viewer_sdl.h` connects SDL2 to the viewer. R4nkine does not link SDL. Include this header only in a program that uses SDL2.
+
+```cpp
+r4::render::ViewerSDL input;
+// in the loop of the events:
+input.handle(event, viewer, gui.wantsMouse());
+// each frame:
+input.setViewport(0, 0, windowWidth, windowHeight);   // in points
+input.update(viewer, dt);                              // the held keys, then viewer.update
+float x, y;
+if (input.clicked(x, y)) { /* a selection */ }
+```
+
+The gestures are for a mouse and for a trackpad, which has no middle button. The guidelines of 1996 use a mouse with three buttons; R4nkine keeps their two models of viewing, not their gestures.
+
+| Input | Gesture |
+| --- | --- |
+| Left drag | Turn |
+| Shift + left drag, middle drag | Pan |
+| Ctrl + left drag | Dolly |
+| Right drag | `INSPECT`: pan. `WALK`, `FLY`: turn the head. |
+| Wheel, two fingers | Dolly |
+| Click | For the program (`clicked`) |
+| Double click | Seek |
+
+The keys: W A S D (Z Q S D on AZERTY) move, Space and C go up and down, Shift runs, the arrows turn, Home or H goes home, V selects the next mode. The pointer changes with the gesture: a hand to turn, four arrows to pan, two arrows to dolly.
+
+`capture(true)` gives the mouse look of a game: the pointer is hidden, and the motion turns the view. A left click is then for the program, at the center of the view.
+
+### 13.4 The VR controllers
+
+The header `r4/xr/xr_viewer.h` (library `r4nkine_xr`) connects the VR controllers to the viewer. The headset gives the head. The viewer places the tracking space (`trackingOrigin`), and the gestures move it. `vrScale` makes the user larger or smaller than the world.
+
+| Input | `WALK` and `FLY` | `INSPECT` |
+| --- | --- | --- |
+| Left stick | Moves where the head looks. The left trigger moves faster. | - |
+| Right stick, left and right | A turn by steps of `snapAngle` about the head | - |
+| Right stick, up and down | `FLY`: up and down | - |
+| Right trigger | Held: a ray from the right hand. Released: a teleport to the point hit. | - |
+| Grip of one hand | `FLY`: holds the world and moves it | Holds the world and moves it |
+| Grips of the two hands | `FLY`: moves, turns and scales the world | Moves, turns and scales the world. The hands apart make the world larger. |
+| B or Y | Home | Home |
+| X | The next mode | The next mode |
+
+In `INSPECT`, the user holds the scene in the hands, as in the model of the guidelines.
+
+```cpp
+r4::xr::ViewerControls controls;
+// each frame, after beginFrame:
+controls.update(*session, viewer, dt);
+viewer.update(dt);
+session->setOrigin(viewer.trackingOrigin());
+```
+
+`aiming()` and `aim()` give the ray of the teleport, so that the program can show it.
+
+### 13.5 The orbit camera
 
 The class `r4::render::Orbit` turns a camera around a point. The user moves the view with the mouse. The orbit uses the same method as the trackball of perfly.
 
@@ -1175,17 +1315,27 @@ r4fly -F pftown:pftexture:pfmodel pftown/town.flt
 
 ### 15.2 Mouse and keys
 
+The view is the standard viewer (section 13). It starts in `INSPECT`. The panel **Camera** or the key `m` selects `WALK` or `FLY`. In `WALK` and `FLY`, the eye height, the speed and the body are in meters of the first file: r4fly scales each file to a radius of 1, and takes its units as meters.
+
 | Input | Action |
 | --- | --- |
 | Left button and move | Turns the view |
-| Right button and move | Moves the center of the view |
-| Wheel | Zooms |
+| Shift + left button and move, right button and move (`INSPECT`) | Moves the view |
+| Right button and move (`WALK`, `FLY`) | Turns the head |
+| Ctrl + left button and move, wheel, two fingers | Dolly |
+| Click | Selects the node under the pointer (the faces that the renderer draws). A click in the empty space clears the selection. |
+| Double click | Goes to the point (half of the way) |
 | Wheel over a panel | Scrolls the panel |
 | F1 | Shows or hides the user interface |
-| `w` | Shows the scene as lines |
-| `r` | Resets the view |
-| `s` | Shows or hides the statistics |
+| `m` | Selects the next mode: `INSPECT`, `WALK`, `FLY` |
+| `w` (`INSPECT`) | Shows the scene as lines |
+| `s` (`INSPECT`) | Shows or hides the statistics |
+| W A S D, Space, C, arrows (`WALK`, `FLY`) | Move, go up and down, turn. Shift runs. |
+| `r`, `h` | Resets the view |
+| `v` | Starts or stops virtual reality |
 | Escape | Quits |
+
+In the headset, the controllers use `r4/xr/xr_viewer.h` (section 13.4). The right trigger shows a ray to the point of the teleport.
 
 ### 15.3 Command line
 
@@ -1203,7 +1353,6 @@ These options are available:
 | `-stats` | Shows the statistics |
 | `-view` | Sets the start view |
 | `-state` | Sets the state mask of the models |
-| `-forest N[,F]` | Places N copies of the files in an instancer. The first file is near. The next files are farther. |
 | `-frames N` | Stops after N frames |
 | `-snap file` | Saves one frame to a file |
 | `-core` | Asks for a core OpenGL context |
@@ -1213,7 +1362,7 @@ These options are available:
 
 The left panel has these sections:
 
-- **Camera** sets the field of view, the angles, the distance, the clip planes and the standard views.
+- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views.
 - **Lighting** sets the light and its color.
 - **Environment** sets the background and the fog.
 - **Rendering** sets the lines, the textures and the state mask.
@@ -1269,7 +1418,7 @@ The coding rules are in [CODING_RULES.md](CODING_RULES.md). These rules apply to
 | APP | The traversal that runs the callbacks of the nodes. |
 | CULL | The traversal that finds the nodes that a camera shows. |
 | DRAW | The traversal that draws the nodes. |
-| ISECT | The traversal that finds the intersections of segments and rays. This traversal is not yet available. |
+| ISECT | The traversal that finds the intersections of segments and rays (`r4/scene/isect.h`). |
 | Drawable | A mesh with a material. A geode holds drawables. |
 | Geode | A node that holds drawables. |
 | Instancer | A node that draws many copies of the same geometry. |

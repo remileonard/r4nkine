@@ -80,13 +80,16 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   `r4::gpu`, so it needs no other library. Its text uses glyphs baked from
   Liberation Sans (SIL Open Font License, `src/ui/OFL.txt`).
 - `r4fly`: the viewer, with its panels in `r4::ui`:
-  - **mouse**: the left button turns the view as the trackball of perfly
-    (across: yaw, up and down: pitch, in the axes of the screen; or a
-    turntable about the vertical, never rolling), the wheel zooms, the
-    right button moves the center with the mouse; over a panel, the wheel
-    scrolls it;
-  - **left panel**: the camera (field of view, yaw, pitch and roll,
-    distance, clip planes, front/side/top views), the lighting (headlight or a sun,
+  - **view**: the standard viewer (`r4/render/viewer.h`): Inspect (the
+    left button turns the models as the trackball of perfly, or as a
+    turntable that never rolls), Walk (on the ground, the walls stop it:
+    ISECT) or Fly, `m` or the Camera panel; Shift + left button or the
+    right button moves the view, Ctrl + left button, the wheel or two
+    fingers dolly, a double click goes to the point, a click selects the
+    node under the pointer; over a panel, the wheel scrolls it; in the
+    headset: the sticks, the teleport and the grab of the models;
+  - **left panel**: the camera (the mode, field of view, yaw, pitch and
+    roll, distance or speed and eye height, clip planes, front/side/top views), the lighting (headlight or a sun,
     colors), the environment (background, fog), the rendering (filled or
     lines, textures, the state mask bit by bit), the culling (view frustum,
     freezing it to look at it from outside, LOD scale) and the
@@ -209,7 +212,8 @@ and distance in all of them):
 | `forest` | an Instancer: up to 50000 trees, two levels of detail, a few draw calls; the panel changes the count, the LOD scale, instancing, culling and fog, and shows the cost |
 | `hierarchy` | a plane and its missiles: matrices down the graph, a Switch (the gear, `G`), a LOD, missiles fired off their pylons (`Space`, `R` reloads); the panel flies the plane |
 | `ui_panel` | `r4::ui`: a panel of perfly driving a box, with the color picker |
-| `town [file.flt]` | a walk in `data/openflight/ville_with_sky.flt`, from the center: W A S D (Z Q S D on AZERTY) or the arrows, the left button looks, Shift runs, F flies (Space and C up and down), R back to the center; on foot the eye follows the ground and the walls stop it |
+| `town [file.flt]` | a walk in `data/openflight/ville_with_sky.flt` with the standard viewer (`r4/render/viewer.h`) in WALK: the eye follows the ground and the walls stop it (ISECT queries); left drag looks, double click goes there, W A S D (Z Q S D on AZERTY) move, Shift runs, F walks or flies, V the next mode (Inspect, Walk, Fly), R back to the start; the panel sets the mode |
+| `pick` | the ISECT queries: a ray from the eye through the pointer selects a cube in a pyramid of 100 cubes (a click); a laser shows the ray and a plate shows the normal of the face; the standard viewer in FLY (left drag turns, double click goes there, the wheel goes forward, V the next mode); Tab gives the mouse look of a game (the cross aims, Tab or Esc frees the mouse); `X` removes the selected cubes, `R` builds the pyramid again, `G` sets the mask of the query (the ground or not); the panel gives the hit, the hits along the ray and the time of the query |
 | `cockpit` | `r4::raster`: a cockpit drawn on the CPU (radar, horizon, compass tape, readouts) over the scene, in 320x200 indexed pixels or up to 1280x800 in true colors; palette effects; a HUD in true colors at the size of the window; the radar as a screen standing in the scene; the post process on everything |
 
 `examples/common` holds what they share and is not R4nkine: an SDL2

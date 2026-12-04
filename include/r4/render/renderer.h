@@ -6,6 +6,7 @@
 #include "r4/gpu/device.h"
 #include "r4/math.h"
 #include "r4/scene/node.h"
+#include "r4/scene/isect.h"
 
 #include <memory>
 #include <string>
@@ -25,6 +26,8 @@ struct GpuMesh {
     // its normals point to its center: a sky dome, a skybox, or a room seen from inside; as large as the scene, it is a sky
     // and casts no shadow
     bool inward = false;
+    // a copy of its triangles on the CPU, for the ISECT queries (RenderOptions::isectTriangles); null for lines, points, or off
+    std::shared_ptr<const scene::TriangleSet> triangles;
 };
 
 struct MaterialInstance {
@@ -89,6 +92,8 @@ struct RenderOptions {
     bool rampGouraud = false;
     // for the textures uploaded from then on; 1: off
     float anisotropy = 1;
+    // for the meshes uploaded from then on: a copy of their triangles on the CPU, for the ISECT queries (r4/scene/isect.h)
+    bool isectTriangles = true;
     // one shadow map, an orthographic view from the light over the view up to shadowDistance, faded at its end
     bool shadows = false;
     int shadowMapSize = 2048;

@@ -96,11 +96,12 @@ std::string baseName(const std::string &p) {
 
 void settingsPanel(App &app, ui::Context &g, float height) {
     g.beginPanel("settings", {0, 0, kLeftW, height}, "r4fly");
-    Trackball &b = app.ball;
+    render::Viewer &v = app.viewer;
     render::RenderOptions &o = app.renderer->options();
     render::Environment &env = app.renderer->environment();
-    Vec3 e = b.eye();
-    g.message(fmt("X%.1f Y%.1f Z%.1f", e.x, e.y, e.z).append(fmt("  H %.0f P %.0f R %.0f", b.heading, b.pitch, b.roll)).c_str());
+    const float radius = std::max(v.scene().radius, 1e-3f);
+    Vec3 e = v.eye();
+    g.message(fmt("X%.1f Y%.1f Z%.1f", e.x, e.y, e.z).append(fmt("  H %.0f P %.0f R %.0f", v.heading(), v.pitch(), v.roll())).c_str());
 
     g.columns(2);
     if (g.button("Quit")) {
@@ -135,40 +136,56 @@ void settingsPanel(App &app, ui::Context &g, float height) {
     }
 
     if (g.section("Camera", app.openCamera)) {
-        g.slider("Field of View", b.fov, 10, 120, "%.1f");
-        bool turned = g.slider("Yaw (Heading)", b.heading, -180, 180, "%.1f");
-        turned |= g.slider("Pitch", b.pitch, -89, 89, "%.1f");
-        turned |= g.slider("Roll", b.roll, -180, 180, "%.1f");
+        using Mode = render::Viewer::Mode;
+        int mode = (int)v.mode();
+        if (g.radio("View", mode, {"Inspect", "Walk", "Fly"})) {
+            v.setMode((Mode)mode);
+        }
+        g.slider("Field of View", v.fov, 10, 120, "%.1f");
+        float heading = v.heading();
+        float pitch = v.pitch();
+        float roll = v.roll();
+        bool turned = g.slider("Yaw (Heading)", heading, -180, 180, "%.1f");
+        turned |= g.slider("Pitch", pitch, -89, 89, "%.1f");
+        turned |= g.slider("Roll", roll, -180, 180, "%.1f");
         if (turned) {
-            b.writeAngles();
+            v.setAngles(heading, pitch, roll);
         }
-        int mode = b.turntable ? 1 : 0;
-        if (g.menu("Mouse", mode, {"Trackball (screen axes)", "Turntable (no roll)"})) {
-            b.turntable = mode == 1;
+        if (v.mode() == Mode::INSPECT) {
+            int turn = v.turntable ? 1 : 0;
+            if (g.menu("Mouse", turn, {"Trackball (screen axes)", "Turntable (no roll)"})) {
+                v.turntable = turn == 1;
+            }
+            float distance = v.distance();
+            if (g.slider("Distance", distance, radius * 0.01f, radius * 50, "%.3g", true)) {
+                v.setDistance(distance);
+            }
+        } else {
+            g.slider("Speed", v.speed, radius * 0.001f, radius * 2, "%.3g", true);
+            g.slider("Eye Height", v.eyeHeight, radius * 0.001f, radius * 0.5f, "%.3g", true, v.mode() == Mode::WALK);
         }
-        g.slider("Distance", b.distance, b.radius * 0.01f, b.radius * 50, "%.3g", true);
-        g.toggle("Automatic Clip Planes", b.autoClip);
-        g.slider("Near Clip", b.znear, b.radius * 1e-4f, b.radius * 10, "%.4g", true, !b.autoClip);
-        g.slider("Far Clip", b.zfar, b.radius * 0.1f, b.radius * 1000, "%.4g", true, !b.autoClip);
+        g.toggle("Automatic Clip Planes", v.autoClip);
+        g.slider("Near Clip", v.znear, radius * 1e-5f, radius * 10, "%.4g", true, !v.autoClip);
+        g.slider("Far Clip", v.zfar, radius * 0.1f, radius * 1000, "%.4g", true, !v.autoClip);
         g.columns(4);
         if (g.button("Front")) {
-            b.setAngles(0, 0, 0);
+            v.setAngles(0, 0, 0);
         }
         if (g.button("Side")) {
-            b.setAngles(90, 0, 0);
+            v.setAngles(90, 0, 0);
         }
         if (g.button("Top")) {
-            b.setAngles(0, 89.9f, 0);
+            v.setAngles(0, -89.9f, 0);
         }
         if (g.button("3/4")) {
-            b.setAngles(30, 25, 0);
+            v.setAngles(30, -25, 0);
         }
         g.columns(2);
         if (g.button("Level (No Roll)")) {
-            b.setAngles(b.heading, b.pitch, 0);
+            v.setAngles(v.heading(), v.pitch(), 0);
         }
-        if (g.button("Recenter")) {
-            b.pan = {};
+        if (g.button("Recenter", v.mode() == Mode::INSPECT)) {
+            v.setTarget(v.scene().center);
         }
         g.columns(1);
     }
@@ -192,7 +209,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
             env.fog = fog != 0;
         }
         if (env.fog) {
-            float r = app.ball.radius;
+            float r = radius;
             g.slider("Near Fog", env.fogStart, r * 0.01f, r * 50, "%.3g", true);
             g.slider("Far Fog", env.fogEnd, r * 0.01f, r * 100, "%.3g", true);
             g.color("Fog Color", env.fogColor);
@@ -210,7 +227,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         g.toggle("Flat Shading", o.flatShading);
         g.toggle("Shadows", o.shadows);
         if (o.shadows) {
-            float r = app.ball.radius;
+            float r = radius;
             g.slider("Shadow Distance", o.shadowDistance, r * 0.1f, r * 50, "%.3g", true);
             g.slider("Shadow Strength", o.shadowStrength, 0, 1, "%.2f");
             int sizes[] = {1024, 2048, 4096};

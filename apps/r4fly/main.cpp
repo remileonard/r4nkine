@@ -11,21 +11,27 @@
 //     -frames N        quit after N frames
 //     -snap file.ppm   save the last frame before quitting
 //     -stats           print the statistics once a second
-//     -view H,P,Z      the trackball: heading, pitch (degrees), zoom (2: twice closer)
+//     -view H,P,Z      the first view: heading, pitch of the eye above the center (degrees), zoom (2: twice closer)
 //     -state MASK      the state of the models (their default otherwise)
 //     -F dir:dir...    the folders where the textures and references are searched
 //     -vr              the views in a headset, with OpenXR (Windows)
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
 //     -hrtf            with -sound: the HRTF of OpenAL Soft, for headphones
 //
-// The files are loaded side by side under one root. Mouse: left turns, wheel zooms, right moves. Keys: F1 the GUI, w wireframe, r reset, s statistics,
-// v the headset on or off, Esc quit. In the headset, the viewer stands at the eye of the trackball, on a floor under the center of the view.
+// The files are loaded side by side under one root. The view: the standard viewer (r4/render/viewer.h), INSPECT, WALK or FLY.
+// Mouse and trackpad: left drag turns, Shift + left drag or the right button pans, Ctrl + left drag, the wheel or two fingers
+// dolly, a double click goes to the point, a click selects the node under the pointer (ISECT), in the empty space deselects.
+// Keys: F1 the GUI, m the next mode (Inspect, Walk, Fly), r or h reset, v the headset on or off, Esc quit; in INSPECT: w wireframe,
+// s statistics; in WALK and FLY: W A S D (Z Q S D on AZERTY) move, Space and C up and down, Shift runs, the arrows turn.
+// In the headset (r4/xr/xr_viewer.h): the left stick moves, the right stick turns by steps, the right trigger teleports,
+// the grips hold the models (INSPECT, FLY), X the next mode, B or Y reset.
 #include "app.h"
 
 #include "r4/ui/controls.h"
 
 #ifdef R4FLY_XR
 #include "r4/xr/xr.h"
+#include "r4/xr/xr_viewer.h"
 #endif
 
 #ifdef R4FLY_AUDIO
@@ -124,17 +130,41 @@ void applyPostList(render::PostSettings &s, const std::string &list) {
 }
 
 #ifdef R4FLY_XR
-// the tracking space under the eye of the trackball, turned to its heading; the center of the view at the height of the eyes
-Mat4 vrOrigin(const Trackball &ball, bool floorLevel) {
-    constexpr float kEyeHeight = 1.6f;
-    Vec3 forward = ball.orbit.forward();
-    float heading = axes::headingOf(forward);
-    Vec3 flat = forward - axes::kUp * axes::heightOf(forward);
-    flat = length(flat) > 1e-4f ? normalize(flat) : axes::kForward;
-    Vec3 target = ball.target();
-    Vec3 place = target - flat * ball.distance;
-    place -= axes::kUp * (axes::heightOf(place) - axes::heightOf(target) + (floorLevel ? kEyeHeight : 0));
-    return translate(place) * rotate(radians(heading), axes::kUp) * axes::fromYUpMatrix();
+// from a to b: the Y axis of a mesh made from (0, 0, 0) to (0, 1, 0)
+Mat4 segmentMatrix(Vec3 a, Vec3 b) {
+    const Vec3 y = b - a;
+    const Vec3 d = length(y) > 0 ? normalize(y) : axes::kForward;
+    Vec3 x = cross(d, axes::kUp);
+    x = length(x) > 1e-4f ? normalize(x) : axes::kRight;
+    Mat4 m(1.0f);
+    m[0] = Vec4(x, 0);
+    m[1] = Vec4(y, 0);
+    m[2] = Vec4(cross(x, d), 0);
+    m[3] = Vec4(a, 1);
+    return m;
+}
+
+// the ray of the teleport: a line from (0, 0, 0) to (0, 1, 0)
+std::shared_ptr<scene::Geode> makeAimLine(render::Renderer &renderer) {
+    assets::Mesh m;
+    m.name = "aim";
+    m.primitive = assets::Primitive::LINES;
+    for (float y : {0.0f, 1.0f}) {
+        assets::Vertex v;
+        v.position = {0, y, 0};
+        v.color = 0xff40e0ffu;
+        m.indices.push_back((uint32_t)m.vertices.size());
+        m.vertices.push_back(v);
+    }
+    m.computeBounds();
+    assets::Material mat;
+    mat.name = "aim";
+    mat.shading = assets::Shading::UNLIT;
+    mat.vertexColors = true;
+    auto g = scene::make<scene::Geode>();
+    g->setName("aim line");
+    g->addDrawable({renderer.uploadMesh(m), renderer.createMaterial(mat)});
+    return g;
 }
 
 // a controller: its ray (half a meter along -Z) and a small cross, in the axes of OpenXR
@@ -352,6 +382,9 @@ int main(int argc, char **argv) {
         if (!s.empty()) {
             float k = 1.0f / std::max(s.radius, 1e-6f);
             place->setMatrix(translate({x + 1, 0, 0}) * scale({k, k, k}) * translate(-s.center));
+            if (app.files.empty()) {
+                app.meter = k;
+            }
         }
         place->addChild(node);
         app.models->addChild(place);
@@ -397,52 +430,25 @@ int main(int argc, char **argv) {
 #endif
 
     app.resetView();
+    app.viewInput.modeKey = SDL_SCANCODE_M; // v: the headset
     app.ui = std::make_unique<ui::Context>(*app.device);
 
 #ifdef R4FLY_XR
     std::unique_ptr<xr::Session> headset;
-    // the walk of the viewer with the controllers, on top of the place given by the trackball
-    Mat4 vrMove(1.0f);
+    // the controllers on the viewer
+    xr::ViewerControls vrControls;
     double lastMove = now();
-    bool snapArmed = true;
     std::shared_ptr<scene::Geode> hands[xr::kHands];
     for (auto &hand : hands) {
         hand = makeHandMarker(renderer);
         hand->setMask(0);
+        hand->setIsectMask(0);
         app.top->addChild(hand);
     }
-    // left stick: walk where the head looks (faster with the left trigger); right stick: turn by steps, up and down; B or Y: back to the start
-    auto moveVR = [&](const Mat4 &head, float dt) {
-        const xr::Controller &left = headset->controller(xr::Hand::LEFT);
-        const xr::Controller &right = headset->controller(xr::Hand::RIGHT);
-        float speed = 1.5f * std::max(app.ball.radius, 1.0f) * (1 + 4 * left.trigger);
-        Vec3 forward = -Vec3(head[2]);
-        Vec3 side = Vec3(head[0]);
-        forward -= axes::kUp * axes::heightOf(forward);
-        side -= axes::kUp * axes::heightOf(side);
-        forward = length(forward) > 1e-4f ? normalize(forward) : axes::kForward;
-        side = length(side) > 1e-4f ? normalize(side) : axes::kRight;
-        Vec3 step = (side * left.stick.x + forward * left.stick.y) * (speed * dt);
-        if (std::abs(right.stick.y) > 0.2f) {
-            step += axes::kUp * (right.stick.y * speed * dt);
-        }
-        vrMove = translate(step) * vrMove;
-        if (std::abs(right.stick.x) > 0.7f && snapArmed) {
-            Vec3 pivot = Vec3(head[3]);
-            float angle = right.stick.x > 0 ? -30.0f : 30.0f;
-            vrMove = translate(pivot) * rotate(radians(angle), axes::kUp) * translate(-pivot) * vrMove;
-            snapArmed = false;
-            headset->vibrate(xr::Hand::RIGHT, 0.3f, 0.03f);
-        } else if (std::abs(right.stick.x) < 0.3f) {
-            snapArmed = true;
-        }
-        for (int i = 0; i < xr::kHands; i++) {
-            if (headset->controller((xr::Hand)i).secondary.pressed) {
-                vrMove = Mat4(1.0f);
-                headset->vibrate((xr::Hand)i, 0.6f, 0.1f);
-            }
-        }
-    };
+    auto aimLine = makeAimLine(renderer);
+    aimLine->setMask(0);
+    aimLine->setIsectMask(0);
+    app.top->addChild(aimLine);
     auto startVR = [&]() {
         xr::Settings xs;
         xs.appName = "r4fly";
@@ -460,6 +466,7 @@ int main(int argc, char **argv) {
         for (auto &hand : hands) {
             hand->setMask(0);
         }
+        aimLine->setMask(0);
         SDL_GL_SetSwapInterval(app.vsync ? 1 : 0);
     };
     if (vr) {
@@ -472,6 +479,7 @@ int main(int argc, char **argv) {
 #endif
 
     bool running = true;
+    double lastView = now();
     int frame = 0;
     double lastStats = now();
     double frameStart = now();
@@ -505,16 +513,18 @@ int main(int argc, char **argv) {
                     running = false;
                     break;
                 case SDLK_w:
-                    renderer.setWireframe(!renderer.wireframe());
+                    // W moves in WALK and FLY
+                    if (app.viewer.mode() == render::Viewer::Mode::INSPECT) {
+                        renderer.setWireframe(!renderer.wireframe());
+                    }
                     break;
                 case SDLK_r:
                     app.resetView();
-#ifdef R4FLY_XR
-                    vrMove = Mat4(1.0f);
-#endif
                     break;
                 case SDLK_s:
-                    app.printStats = !app.printStats;
+                    if (app.viewer.mode() == render::Viewer::Mode::INSPECT) {
+                        app.printStats = !app.printStats;
+                    }
                     break;
 #ifdef R4FLY_XR
                 case SDLK_v:
@@ -547,20 +557,10 @@ int main(int argc, char **argv) {
             case SDL_MOUSEMOTION:
                 app.input.mouseX = e.motion.x / uiScale;
                 app.input.mouseY = e.motion.y / uiScale;
-                if (!app.sceneDrag) {
-                    break;
-                }
-                if (e.motion.state & SDL_BUTTON_LMASK) {
-                    app.ball.turn(e.motion.xrel * 0.4f, e.motion.yrel * 0.4f);
-                } else if (e.motion.state & SDL_BUTTON_RMASK) {
-                    app.ball.move((float)e.motion.xrel, (float)e.motion.yrel, wh);
-                }
                 break;
             case SDL_MOUSEWHEEL:
                 if (gui) {
                     app.input.wheel += (float)e.wheel.y;
-                } else {
-                    app.ball.distance *= std::exp(-e.wheel.y * 0.12f);
                 }
                 break;
             case SDL_WINDOWEVENT:
@@ -569,11 +569,35 @@ int main(int argc, char **argv) {
                 }
                 break;
             }
+            // the view: the drags, the wheel, the clicks and the keys of the viewer
+            app.viewInput.handle(e, app.viewer, gui);
         }
         ui::Rect view = sceneViewport(app, ww, wh);
         int vx = (int)std::lround(view.x * pixelScale);
         int vw = std::max(1, (int)std::lround(view.w * pixelScale));
-        app.ball.apply(app.camera, h > 0 ? (float)vw / h : 1);
+        {
+            const double tv = now();
+            const float dt = std::min(0.1f, (float)(tv - lastView) / 1000.0f);
+            lastView = tv;
+            // the mouse of SDL is in points of the window; the panels in points of the GUI (uiScale)
+            app.viewInput.setViewport((int)(view.x * uiScale), (int)(view.y * uiScale), (int)(view.w * uiScale), (int)(view.h * uiScale));
+            app.viewInput.keys = app.viewer.mode() != render::Viewer::Mode::INSPECT;
+            app.viewInput.update(app.viewer, dt);
+            app.viewer.apply(app.camera, h > 0 ? (float)vw / h : 1);
+            // a click selects the node under the pointer, in the empty space deselects
+            float cx;
+            float cy;
+            if (app.viewInput.clicked(cx, cy) && view.w > 0 && view.h > 0) {
+                scene::Hit hit;
+                const scene::Segment ray = app.viewer.rayAt((cx / uiScale - view.x) / view.w, (cy / uiScale - view.y) / view.h);
+                if (scene::intersect(*app.models, ray, hit, ~0u, scene::Faces::SHOWN)) {
+                    app.selected = hit.node;
+                    app.selectedWorld = hit.matrix;
+                } else {
+                    app.selected = nullptr;
+                }
+            }
+        }
 #ifdef R4FLY_AUDIO
         if (soundNode) {
             double ts = now();
@@ -592,8 +616,7 @@ int main(int argc, char **argv) {
         }
 #endif
         if (app.headlight) {
-            Vec3 toTarget = normalize(app.ball.target() - app.ball.eye());
-            renderer.environment().lightDirection = normalize(toTarget + Vec3{0.3f, 0, -0.6f});
+            renderer.environment().lightDirection = normalize(app.viewer.forward() + Vec3{0.3f, 0, -0.6f});
         } else {
             float az = radians(app.lightAzimuth);
             float el = radians(app.lightElevation);
@@ -619,8 +642,13 @@ int main(int argc, char **argv) {
             double tv = now();
             float dt = std::min(0.1f, (float)(tv - lastMove) / 1000.0f);
             lastMove = tv;
-            moveVR(headset->head(), dt);
-            headset->setOrigin(vrMove * vrOrigin(app.ball, headset->floorLevel()));
+            // the controllers of the last frame on the viewer, then the tracking space under it (a seated space: at the eye)
+            vrControls.update(*headset, app.viewer, dt);
+            Mat4 origin = app.viewer.trackingOrigin();
+            if (!headset->floorLevel()) {
+                origin = origin * translate({0, app.viewer.eyeHeight / app.viewer.vrScale, 0});
+            }
+            headset->setOrigin(origin);
             bool draw = headset->beginFrame();
             for (int i = 0; i < xr::kHands; i++) {
                 const xr::Controller &c = headset->controller((xr::Hand)i);
@@ -628,6 +656,10 @@ int main(int argc, char **argv) {
                 if (c.active) {
                     hands[i]->setMatrix(c.aim);
                 }
+            }
+            aimLine->setMask(vrControls.aiming() ? ~0u : 0u);
+            if (vrControls.aiming()) {
+                aimLine->setMatrix(segmentMatrix(vrControls.aim().start, vrControls.aim().end));
             }
             if (draw) {
                 for (int i = 0; i < headset->eyeCount(); i++) {

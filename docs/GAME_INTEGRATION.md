@@ -104,15 +104,17 @@ Done in libRealSpace:
 - `R4Strike : SCStrike` keeps the view: the display, the order of the passes, the keys and the cameras. It runs the APP step one time in each frame, after the camera. It puts the graph in the pass of the renderer with the effects and the cockpit.
 - The ground height: `RSArea::ground` is a hook of `RSArea::getY`. `R4Mission` sets it to `r4bridge::groundHeight`, on the LVL0 triangles. It is not an ISECT query of the graph.
 
+- ISECT: the queries of segments and rays on the graph, in R4nkine (`r4/scene/isect.h`, the example `pick`): `intersect` and `intersectAll`, the ISECT mask of the nodes. libRealSpace does not use them yet.
+
 Not done:
 
-- ISECT: the queries of segments and rays on the graph (`intersect`).
+- The ground height and the collisions of the game with ISECT.
 - APP at the fixed time step of the simulation. Now, APP runs one time in each frame of the game.
 - The views that do not draw, for a server.
 
 ## Sequence of work
 
-1. ISECT: segment and ray queries, ground height, mask. The ground height is done without ISECT (refer to "Status"). The queries are not done.
+1. ISECT: segment and ray queries, ground height, mask. The queries and the mask are done in R4nkine. The ground height is done without ISECT (refer to "Status").
 2. APP traversal: node callbacks and one mask for each traversal. **Done.**
 3. Trigger volumes and their connection to the message bus of libRealSpace. **Done.**
 4. Spatial layout of the missions: areas as nodes, scenes as switches. **Done.**
