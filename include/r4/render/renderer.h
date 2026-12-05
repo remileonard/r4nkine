@@ -200,7 +200,8 @@ private:
         // the first of its matrices in the buffer of the frame
         uint32_t offset = 0;
     };
-    void cull(scene::Node &node, const Mat4 &parent, const Frustum &frustum, bool inside, uint32_t state, Vec3 eye);
+    // parentIdentity: parent is the identity, its products are skipped
+    void cull(scene::Node &node, const Mat4 &parent, bool parentIdentity, const Frustum &frustum, bool inside, uint32_t state, Vec3 eye);
     void cullInstancer(scene::Instancer &node, const Mat4 &world, const Frustum &frustum, bool inside, Vec3 eye);
     void addItem(const scene::Drawable &d, const Mat4 &world, Vec3 eye);
     // the matrices bulk_[first, first + count) of one drawable; depthAt: a point for the sort of the transparent items
