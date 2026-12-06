@@ -1,5 +1,5 @@
 The glyphs of src/ui/font_data.inc are rasterized from the Liberation Sans
-fonts (Regular and Bold, version 2.1), under the SIL Open Font License 1.1:
+fonts (Regular, Bold and Italic, version 2.1.5), under the SIL Open Font License 1.1:
 
 Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine.
 Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.
