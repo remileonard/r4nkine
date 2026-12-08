@@ -1098,24 +1098,33 @@ void Renderer::cullInstancer(scene::Instancer &node, const Mat4 &world, const Fr
     }
 }
 
-void Renderer::cull(scene::Node &node, const Mat4 &parent, const Frustum &frustum, bool inside, uint32_t state, Vec3 eye) {
+void Renderer::cull(scene::Node &node, const Mat4 &parent, bool parentIdentity, const Frustum &frustum, bool inside, uint32_t state, Vec3 eye) {
     if (!(node.mask() & state)) {
         return;
     }
     state &= node.stateFilter();
     stats_.nodesVisited++;
     if (!inside) {
-        Frustum::Result r = frustum.test(node.bounds().transformed(parent));
+        Frustum::Result r = frustum.test(parentIdentity ? node.bounds() : node.bounds().transformed(parent));
         if (r == Frustum::Outside) {
             stats_.nodesCulled++;
             return;
         }
         inside = r == Frustum::Inside;
     }
-    Mat4 world = parent * node.matrix();
+    bool worldIdentity = parentIdentity && node.identity();
+    Mat4 world;
+    if (node.identity()) {
+        world = parent;
+    } else if (parentIdentity) {
+        world = node.matrix();
+    } else {
+        world = parent * node.matrix();
+    }
     if (node.type() == scene::NodeType::BILLBOARD) {
         auto &bb = static_cast<scene::Billboard &>(node);
         world = world * bb.rotationFor(transformPoint(inverse(world), eye));
+        worldIdentity = false;
     }
     if (node.type() == scene::NodeType::GEODE || node.type() == scene::NodeType::BILLBOARD) {
         for (const scene::Drawable &d : static_cast<scene::Geode &>(node).drawables()) {
@@ -1130,23 +1139,23 @@ void Renderer::cull(scene::Node &node, const Mat4 &parent, const Frustum &frustu
         auto &sw = static_cast<scene::Switch &>(node);
         for (size_t i = 0; i < children.size(); i++) {
             if (sw.isActive((int)i)) {
-                cull(*children[i], world, frustum, inside, state, eye);
+                cull(*children[i], world, worldIdentity, frustum, inside, state, eye);
             }
         }
         break;
     }
     case scene::NodeType::LOD: {
         auto &lod = static_cast<scene::LOD &>(node);
-        Vec3 c = transformPoint(world, lod.center());
+        Vec3 c = worldIdentity ? lod.center() : transformPoint(world, lod.center());
         int i = lod.select(length(c - eye) * options_.lodScale);
         if (i >= 0) {
-            cull(*children[i], world, frustum, inside, state, eye);
+            cull(*children[i], world, worldIdentity, frustum, inside, state, eye);
         }
         break;
     }
     default:
         for (const scene::NodePtr &c : children) {
-            cull(*c, world, frustum, inside, state, eye);
+            cull(*c, world, worldIdentity, frustum, inside, state, eye);
         }
     }
 }
@@ -1171,7 +1180,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
         cullEye_ = cam.position;
     }
     frozen_ = options_.freezeCulling;
-    cull(root, Mat4(1.0f), Frustum::fromMatrix(cullViewProj_), !options_.frustumCulling, cam.mask, cullEye_);
+    cull(root, Mat4(1.0f), true, Frustum::fromMatrix(cullViewProj_), !options_.frustumCulling, cam.mask, cullEye_);
     auto t1 = clock::now();
     if (options_.sortByState) {
         std::sort(opaque_.begin(), opaque_.end(), [](const DrawItem &a, const DrawItem &b) {
@@ -1203,7 +1212,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
         size_t o = opaque_.size();
         size_t t = transparent_.size();
         RenderStats keep = stats_;
-        cull(root, Mat4(1.0f), Frustum::fromMatrix(lightViewProj), false, cam.mask & options_.shadowMask, cullEye_);
+        cull(root, Mat4(1.0f), true, Frustum::fromMatrix(lightViewProj), false, cam.mask & options_.shadowMask, cullEye_);
         stats_ = keep;
         // a mesh whose box holds all the area of the shadows (a sky, a dome) is around everything: its shadow would cover it all
         const Sphere area = shadowArea_;

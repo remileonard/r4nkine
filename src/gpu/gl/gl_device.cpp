@@ -191,7 +191,7 @@ public:
     ~GLDevice() override {
         releaseReadbacks();
         for (const GpuFrame &f : gpuFrames) {
-            for (const GpuInterval &i : f) {
+            for (const GpuInterval &i : f.intervals) {
                 gl.DeleteQueries(1, &i.query);
             }
         }
@@ -957,7 +957,7 @@ public:
     }
 
     void beginGpuTimer(int slot) override {
-        if (gpuActive || slot < 0 || slot >= kGpuTimers) {
+        if (!gpuMeasured || gpuActive || slot < 0 || slot >= kGpuTimers) {
             return;
         }
         GLuint query = 0;
@@ -981,23 +981,34 @@ public:
 
     void endGpuFrame() override {
         endGpuTimer();
-        gpuFrames.push_back(std::move(gpuOpen));
+        if (!gpuOpen.empty()) {
+            GpuFrame frame;
+            frame.number = gpuFrameNumber;
+            frame.intervals = std::move(gpuOpen);
+            gpuFrames.push_back(std::move(frame));
+        }
         gpuOpen.clear();
-        // the frames that the GPU completed, oldest first; a frame left too long is dropped
+        gpuFrameNumber++;
+        // one frame in kGpuFrameInterval is measured: each query cuts the work of some drivers (macOS) in two
+        gpuMeasured = gpuFrameNumber % kGpuFrameInterval == 0;
+        // the frames that the GPU completed, oldest first; a frame left too long is dropped. The frames of the kGpuFramesDelay last
+        // frames are not asked: the GPU cannot have completed them, and each question makes some drivers (macOS) flush their commands.
+        // The GPU runs the commands in order: the last query of a frame done, the frame is done
         while (!gpuFrames.empty()) {
             GpuFrame &f = gpuFrames.front();
-            bool done = true;
-            for (const GpuInterval &i : f) {
-                GLint available = 0;
-                gl.GetQueryObjectiv(i.query, QUERY_RESULT_AVAILABLE, &available);
-                done = done && available != 0;
+            const uint64_t age = gpuFrameNumber - f.number;
+            if (age <= kGpuFramesDelay) {
+                break;
             }
-            if (!done && gpuFrames.size() <= kGpuFramesKept) {
+            GLint available = 0;
+            gl.GetQueryObjectiv(f.intervals.back().query, QUERY_RESULT_AVAILABLE, &available);
+            const bool done = available != 0;
+            if (!done && age <= kGpuFramesKept) {
                 break;
             }
             if (done) {
                 double ms[kGpuTimers] = {};
-                for (const GpuInterval &i : f) {
+                for (const GpuInterval &i : f.intervals) {
                     GLuint64 ns = 0;
                     gl.GetQueryObjectui64v(i.query, QUERY_RESULT, &ns);
                     ms[i.slot] += (double)ns / 1e6;
@@ -1005,7 +1016,7 @@ public:
                 std::memcpy(gpuLast, ms, sizeof ms);
                 gpuKnown = true;
             }
-            for (const GpuInterval &i : f) {
+            for (const GpuInterval &i : f.intervals) {
                 gpuFree.push_back(i.query);
             }
             gpuFrames.pop_front();
@@ -1177,9 +1188,19 @@ private:
         int slot = 0;
         GLuint query = 0;
     };
-    using GpuFrame = std::vector<GpuInterval>;
-    static constexpr size_t kGpuFramesKept = 8;
-    GpuFrame gpuOpen;
+    // a measured frame: its number and its intervals
+    struct GpuFrame {
+        uint64_t number = 0;
+        std::vector<GpuInterval> intervals;
+    };
+    // in frames: a measured frame is dropped after kGpuFramesKept, not asked before kGpuFramesDelay (the GPU is still on it)
+    static constexpr uint64_t kGpuFramesKept = 30;
+    static constexpr uint64_t kGpuFramesDelay = 3;
+    // one frame measured in kGpuFrameInterval
+    static constexpr uint64_t kGpuFrameInterval = 10;
+    uint64_t gpuFrameNumber = 0;
+    bool gpuMeasured = true;
+    std::vector<GpuInterval> gpuOpen;
     std::deque<GpuFrame> gpuFrames;
     std::vector<GLuint> gpuFree;
     double gpuLast[kGpuTimers] = {};

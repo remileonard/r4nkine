@@ -78,6 +78,12 @@ struct Overlay::Impl {
     gpu::ShaderHandle shader;
     gpu::PipelineHandle pipeline;
     gpu::BufferHandle ubo;
+    // the image is written into the next texture of the ring at each update: the GPU may still read the one of the frame before,
+    // and writing into it would make the driver wait for the GPU
+    static constexpr int kImages = 3;
+    gpu::TextureHandle images[kImages];
+    int current = 0;
+    // the texture of the last update, the one drawn
     gpu::TextureHandle image;
     gpu::TextureHandle palette;
     int width = 0;
@@ -93,10 +99,18 @@ struct Overlay::Impl {
     explicit Impl(gpu::Device &d) : device(d) {
     }
 
-    void makeImage(int w, int h, raster::Format f, bool smoothFilter) {
-        if (image) {
-            device.destroyTexture(image);
+    void destroyImages() {
+        for (gpu::TextureHandle &t : images) {
+            if (t) {
+                device.destroyTexture(t);
+            }
+            t = {};
         }
+        image = {};
+    }
+
+    void makeImage(int w, int h, raster::Format f, bool smoothFilter) {
+        destroyImages();
         gpu::TextureDesc td;
         td.width = w;
         td.height = h;
@@ -104,7 +118,11 @@ struct Overlay::Impl {
         td.minFilter = td.magFilter = f == raster::Format::RGBA8 && smoothFilter ? gpu::Filter::LINEAR : gpu::Filter::NEAREST;
         td.mipmaps = false;
         td.wrapS = td.wrapT = gpu::Wrap::CLAMP;
-        image = device.createTexture(td, nullptr);
+        for (gpu::TextureHandle &t : images) {
+            t = device.createTexture(td, nullptr);
+        }
+        current = 0;
+        image = images[current];
         width = w;
         height = h;
         format = f;
@@ -158,9 +176,7 @@ Overlay::~Overlay() {
     if (d->target) {
         dev.destroyRenderTarget(d->target);
     }
-    if (d->image) {
-        dev.destroyTexture(d->image);
-    }
+    d->destroyImages();
     dev.destroyTexture(d->palette);
     dev.destroyBuffer(d->ubo);
     dev.destroyPipeline(d->pipeline);
@@ -189,6 +205,8 @@ void Overlay::update(const raster::Surface &s, const raster::Palette *palette) {
     if (&s == d->last && s.version() == d->version) {
         return;
     }
+    d->current = (d->current + 1) % Impl::kImages;
+    d->image = d->images[d->current];
     d->device.updateTexture(d->image, 0, 0, s.width(), s.height(), s.pixels());
     d->version = s.version();
     d->last = &s;

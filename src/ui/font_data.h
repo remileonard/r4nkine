@@ -20,7 +20,7 @@ struct BakedFont {
     const float (*glyphs)[191][3] = nullptr;
 };
 
-// the fonts: 0 regular 13, 1 bold 13, 2 small 11, 3 title 16; then the same at 2x
+// the fonts: 0 regular 13, 1 bold 13, 2 small 11, 3 title 16, then the same at 2x (4 to 7); 8 italic 13, 9 italic 26
 const BakedFont &bakedFont();
 
 // the index of a Latin-1 code among the glyphs ('?' for the missing ones)

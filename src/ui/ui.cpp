@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 
@@ -100,6 +101,27 @@ void formatValue(char *buf, size_t n, const char *fmt, float v) {
     std::snprintf(buf, n, fmt, v);
 }
 
+// the start of the UTF-8 character before the byte at, after it
+size_t previousChar(const std::string &t, size_t at) {
+    while (at > 0) {
+        at--;
+        if (((unsigned char)t[at] & 0xc0) != 0x80) {
+            break;
+        }
+    }
+    return at;
+}
+
+size_t nextChar(const std::string &t, size_t at) {
+    if (at < t.size()) {
+        at++;
+    }
+    while (at < t.size() && ((unsigned char)t[at] & 0xc0) == 0x80) {
+        at++;
+    }
+    return at;
+}
+
 } // namespace
 
 struct Context::Impl {
@@ -118,7 +140,7 @@ struct Context::Impl {
     int width = 0; // in points
     int height = 0;
     float pixelScale = 1; // pixels per point
-    int fontBase = 0;     // the fonts at 1x (0) or 2x (4)
+    bool doubled = false; // the fonts at 2x
     float fontDiv = 1;    // their pixels per point
     Input in;
     Input prev;
@@ -185,6 +207,75 @@ struct Context::Impl {
     };
     std::vector<Outer> outers;
 
+    // the open modal panel, and if its widgets are called now
+    uint32_t modalId = 0;
+    bool inModal = false;
+    bool modalOpen = true;
+    // the mouse at the last frame of a drag
+    float dragX = 0;
+    float dragY = 0;
+    // the table: its identifier, the left edges of its columns (fractions of the width), its next row
+    uint32_t tableId = 0;
+    std::vector<float> tableEdges;
+    int tableRowIndex = 0;
+    int tableCols = 1;
+    // the tree nodes: their open state, the open nodes from the root (for the identifiers), the indent of the widgets
+    std::map<uint32_t, bool> treeOpen;
+    std::vector<uint32_t> treeStack;
+    float indent = 0;
+    // the panel around a canvas, given back by endCanvas
+    struct CanvasOuter {
+        Rect clip;
+        uint32_t panelId;
+        bool inPanel;
+    };
+    std::vector<CanvasOuter> canvasOuters;
+
+    // the bar of menus: the menus open from the bar down (their identifiers), the lists of this frame and of the last
+    // frame (the mouse in them is for the menus), the bar
+    std::vector<uint32_t> openMenus;
+    std::vector<Rect> popupRects;
+    std::vector<Rect> lastPopupRects;
+    Rect bar;
+    Rect lastBar;
+    bool inBar = false;
+    float barX = 0;
+    // the lists that are drawn now: their place, the width of their items (the widest text of the last frame)
+    struct Popup {
+        uint32_t id;
+        int level;
+        float x;
+        float top;
+        float y;
+        float width;
+        float widest;
+    };
+    std::vector<Popup> popups;
+    std::map<uint32_t, float> popupWidths;
+    // the lists are drawn in a second layer, put over the first one at endFrame
+    std::vector<Vertex> overlayVerts;
+    std::vector<Command> overlayCmds;
+    bool inOverlay = false;
+
+    bool overPopup() const {
+        for (const Rect &r : lastPopupRects) {
+            if (r.contains(in.mouseX, in.mouseY)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    void swapLayer() {
+        std::swap(verts, overlayVerts);
+        std::swap(cmds, overlayCmds);
+        inOverlay = !inOverlay;
+    }
+
+    // no open list, and no modal panel or the widgets of the modal panel: the widgets can use the mouse
+    bool mouseFree() const {
+        return menuId == 0 && (modalId == 0 || inModal) && (popups.size() > 0 || !overPopup());
+    }
+
     // a scroll bar on the right of area for the content of st: its thumb is dragged, a click on its track moves it there
     void scrollBar(uint32_t id, Rect area, PanelState &st) {
         if (st.contentH <= area.h + 1) {
@@ -196,7 +287,7 @@ struct Context::Impl {
         const float travel = std::max(1.0f, area.h - thumbH);
         const float thumbY = area.y + st.scroll / maxScroll * travel;
         Rect thumb{track.x + 1, thumbY, kBarW - 2, thumbH};
-        const bool overTrack = menuId == 0 && track.contains(in.mouseX, in.mouseY);
+        const bool overTrack = mouseFree() && track.contains(in.mouseX, in.mouseY);
         const bool overThumb = overTrack && thumb.contains(in.mouseX, in.mouseY);
         if (overTrack) {
             hot = id;
@@ -268,6 +359,77 @@ struct Context::Impl {
             textIn(left, 2, shown(label).c_str(), kText);
         }
         return {left.x + left.w + kGap, r.y, r.w - left.w - kGap, r.h};
+    }
+
+    // a text field in field, its row r: a click edits it, Enter or a click elsewhere keeps the text (true when it
+    // changed), Escape gives it back
+    bool editText(uint32_t id, Rect field, Rect r, std::string &text, bool enabled) {
+        bool over = hover(field);
+        if (over) {
+            hot = id;
+        }
+        bool changed = false;
+        if (focus == id) {
+            focusDrawn = true;
+            bool keep = pressed && !over;
+            bool cancel = !enabled;
+            if (!in.text.empty()) {
+                edit.insert(caret, in.text);
+                caret += in.text.size();
+            }
+            for (Key k : in.keys) {
+                if (k == Key::BACKSPACE && caret > 0) {
+                    size_t from = previousChar(edit, caret);
+                    edit.erase(from, caret - from);
+                    caret = from;
+                } else if (k == Key::DELETE_FORWARD && caret < edit.size()) {
+                    edit.erase(caret, nextChar(edit, caret) - caret);
+                } else if (k == Key::LEFT) {
+                    caret = previousChar(edit, caret);
+                } else if (k == Key::RIGHT) {
+                    caret = nextChar(edit, caret);
+                } else if (k == Key::HOME) {
+                    caret = 0;
+                } else if (k == Key::END) {
+                    caret = edit.size();
+                } else if (k == Key::ENTER) {
+                    keep = true;
+                } else if (k == Key::ESCAPE) {
+                    cancel = true;
+                }
+            }
+            if (cancel) {
+                focus = 0;
+            } else if (keep) {
+                focus = 0;
+                changed = edit != text;
+                text = edit;
+            }
+        } else if (enabled && over && pressed && active == 0) {
+            focus = id;
+            focusDrawn = true;
+            edit = text;
+            caret = text.size();
+        }
+        if (visible(r)) {
+            const bool editing = focus == id;
+            box(field, editing ? kWhite : enabled ? kMenuFace : kFace, true);
+            const std::string &t = editing ? edit : text;
+            // the end of the text when it is longer than the field, with the caret in view
+            const float room = field.w - 10;
+            size_t start = 0;
+            const size_t end = editing ? caret : t.size();
+            while (start < end && textWidth(t.substr(start, end - start).c_str(), Font::REGULAR) > room) {
+                start = nextChar(t, start);
+            }
+            const std::string seen = t.substr(start);
+            textIn(field, 5, seen.c_str(), enabled ? kText : kTextOff);
+            if (editing) {
+                float x = field.x + 5 + textWidth(t.substr(start, caret - start).c_str(), Font::REGULAR);
+                fill({std::floor(x), field.y + 3, 1, field.h - 6}, kText);
+            }
+        }
+        return changed;
     }
 
     explicit Impl(gpu::Device &dev) : device(dev) {
@@ -344,8 +506,15 @@ struct Context::Impl {
         box(r, c, true);
     }
 
-    float glyphAdvance(int font, int code) const {
-        return kGlyphMetrics[font + fontBase][glyphIndex(code)][2] / fontDiv;
+    // the index of a font in the atlas (font_data.h): the italic is after the other fonts at 1x and 2x
+    static int faceOf(Font font, bool atDouble) {
+        if (font == Font::ITALIC) {
+            return atDouble ? 9 : 8;
+        }
+        return (int)font + (atDouble ? 4 : 0);
+    }
+    float glyphAdvance(Font font, int code) const {
+        return kGlyphMetrics[faceOf(font, doubled)][glyphIndex(code)][2] / fontDiv;
     }
     float textWidth(const char *s, Font font) const {
         float w = 0;
@@ -354,13 +523,13 @@ struct Context::Impl {
             if (code == '\n') {
                 break;
             }
-            w += glyphAdvance((int)font, code);
+            w += glyphAdvance(font, code);
         }
         return w;
     }
     // y: the top of the line; returns the width drawn
     float text(float x, float y, const char *s, Color c, Font font, float maxWidth) {
-        int f = (int)font + fontBase;
+        int f = faceOf(font, doubled);
         float k = 1 / fontDiv;
         float pen = std::floor(x);
         float base = std::floor(y + kFontMetrics[f][1] * k);
@@ -388,7 +557,7 @@ struct Context::Impl {
         return pen - start;
     }
     float lineHeight(Font f) const {
-        int i = (int)f;
+        int i = faceOf(f, false);
         return std::ceil(kFontMetrics[i][1] - kFontMetrics[i][2]);
     }
     // the text centered vertically in a rectangle
@@ -408,13 +577,13 @@ struct Context::Impl {
         if (!inPanel) {
             return {};
         }
-        float inner = panel.w - 2 * kMargin - (barRoom ? kBarW : 0.0f);
+        float inner = panel.w - 2 * kMargin - (barRoom ? kBarW : 0.0f) - indent;
         float w = (inner - (cols - 1) * kGap) / cols;
         if (col == 0) {
             rowY = cursorY;
             rowH = 0;
         }
-        Rect r{panel.x + kMargin + col * (w + kGap), rowY, w, h};
+        Rect r{panel.x + kMargin + indent + col * (w + kGap), rowY, w, h};
         rowH = std::max(rowH, h);
         col++;
         if (col >= cols) {
@@ -432,7 +601,7 @@ struct Context::Impl {
         return r.y + r.h > clip.y && r.y < clip.y + clip.h;
     }
     bool hover(Rect r) const {
-        return menuId == 0 && inPanel && clip.contains(in.mouseX, in.mouseY) && r.contains(in.mouseX, in.mouseY);
+        return mouseFree() && inPanel && clip.contains(in.mouseX, in.mouseY) && r.contains(in.mouseX, in.mouseY);
     }
     // the behavior of a button: true when released over it
     bool behave(uint32_t id, Rect r, bool enabled, bool *held = nullptr) {
@@ -547,8 +716,8 @@ void Context::beginFrame(int width, int height, const Input &input, float pixelS
     s.width = width;
     s.height = height;
     s.pixelScale = pixelScale > 0 ? pixelScale : 1;
-    s.fontBase = s.pixelScale >= 1.5f ? 4 : 0;
-    s.fontDiv = s.fontBase ? 2.0f : 1.0f;
+    s.doubled = s.pixelScale >= 1.5f;
+    s.fontDiv = s.doubled ? 2.0f : 1.0f;
     s.prev = s.in;
     s.in = input;
     s.pressed = input.pressed || (input.left && !s.prev.left) || (input.right && !s.prev.right);
@@ -560,6 +729,19 @@ void Context::beginFrame(int width, int height, const Input &input, float pixelS
     s.lastPanelRects = s.panelRects;
     s.panelRects.clear();
     s.focusDrawn = false;
+    s.overlayVerts.clear();
+    s.overlayCmds.clear();
+    s.inOverlay = false;
+    s.popups.clear();
+    s.lastPopupRects = s.popupRects;
+    s.popupRects.clear();
+    s.lastBar = s.bar;
+    s.bar = {};
+    // a press out of the lists and of the bar closes the menus
+    if (!s.openMenus.empty() && s.pressed && !s.overPopup() && !s.lastBar.contains(input.mouseX, input.mouseY)) {
+        s.openMenus.clear();
+        s.pressed = false;
+    }
 
     if (s.menuId) {
         bool inList = s.menuRect.contains(input.mouseX, input.mouseY);
@@ -585,6 +767,18 @@ void Context::endFrame() {
     // a field that is not drawn any more (a closed section, another tab) loses the focus
     if (s.focus && !s.focusDrawn) {
         s.focus = 0;
+    }
+    // the lists of the menus over the panels
+    if (!s.overlayCmds.empty()) {
+        const uint32_t base = (uint32_t)s.verts.size();
+        s.verts.insert(s.verts.end(), s.overlayVerts.begin(), s.overlayVerts.end());
+        for (Command c : s.overlayCmds) {
+            c.first += base;
+            s.cmds.push_back(c);
+        }
+        s.overlayVerts.clear();
+        s.overlayCmds.clear();
+        s.setClip(false, {});
     }
     if (!s.menuId) {
         return;
@@ -660,7 +854,7 @@ bool Context::wantsKeyboard() const {
 
 bool Context::wantsMouse() const {
     const Impl &s = *d;
-    if (s.menuId || s.active) {
+    if (s.menuId || s.active || s.modalId || !s.openMenus.empty()) {
         return true;
     }
     for (const Rect &r : s.panelRects.empty() ? s.lastPanelRects : s.panelRects) {
@@ -690,7 +884,7 @@ void Context::beginPanel(const char *id, Rect r, const char *title, bool *open) 
             // the cross: closes on a click released over it
             Rect x{t.x + t.w - t.h + 2, t.y + 2, t.h - 4, t.h - 4};
             uint32_t closeId = hashOf("close", s.panelId);
-            bool over = s.menuId == 0 && x.contains(s.in.mouseX, s.in.mouseY);
+            bool over = s.mouseFree() && x.contains(s.in.mouseX, s.in.mouseY);
             if (over) {
                 s.hot = closeId;
             }
@@ -717,7 +911,7 @@ void Context::beginPanel(const char *id, Rect r, const char *title, bool *open) 
         }
     }
     s.clip = {r.x + 1, top, r.w - 2, r.y + r.h - 1 - top};
-    if (s.menuId == 0 && s.in.wheel != 0 && s.clip.contains(s.in.mouseX, s.in.mouseY)) {
+    if (s.mouseFree() && s.in.wheel != 0 && s.clip.contains(s.in.mouseX, s.in.mouseY)) {
         s.ps->scroll -= s.in.wheel * 40;
     }
     float maxScroll = std::max(0.0f, s.ps->contentH - s.clip.h);
@@ -729,6 +923,8 @@ void Context::beginPanel(const char *id, Rect r, const char *title, bool *open) 
     s.col = 0;
     s.barRoom = s.ps->contentH > s.clip.h + 1;
     s.tabsBottom = -1;
+    s.indent = 0;
+    s.treeStack.clear();
 }
 
 void Context::endPanel() {
@@ -790,15 +986,35 @@ void Context::image(gpu::TextureHandle texture, Rect r) {
 
 void Context::beginCanvas(const char *id, Rect r) {
     Impl &s = *d;
+    s.canvasOuters.push_back({s.clip, s.panelId, s.inPanel});
+    Rect c = r;
+    if (s.inPanel) {
+        // in a panel: clipped to the panel too
+        const float x0 = std::max(r.x, s.clip.x);
+        const float y0 = std::max(r.y, s.clip.y);
+        const float x1 = std::min(r.x + r.w, s.clip.x + s.clip.w);
+        const float y1 = std::min(r.y + r.h, s.clip.y + s.clip.h);
+        c = {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+    }
     s.panelId = hashOf(id, 2166136261u);
-    s.clip = r;
-    s.setClip(true, r);
+    s.clip = c;
+    s.setClip(true, c);
     s.inPanel = true;
 }
 
 void Context::endCanvas() {
-    d->inPanel = false;
-    d->setClip(false, {});
+    Impl &s = *d;
+    if (s.canvasOuters.empty()) {
+        s.inPanel = false;
+        s.setClip(false, {});
+        return;
+    }
+    const Impl::CanvasOuter o = s.canvasOuters.back();
+    s.canvasOuters.pop_back();
+    s.clip = o.clip;
+    s.panelId = o.panelId;
+    s.inPanel = o.inPanel;
+    s.setClip(o.inPanel, o.clip);
 }
 
 bool Context::clickable(const void *id, Rect r) {
@@ -829,6 +1045,84 @@ void Context::line(float x0, float y0, float x1, float y1, Color c, float width)
 }
 void Context::fill(Rect r, Color c) {
     d->fill(r, c);
+}
+
+void Context::rect(Rect r, Color c, float width) {
+    Impl &s = *d;
+    s.fill({r.x, r.y, r.w, width}, c);
+    s.fill({r.x, r.y + r.h - width, r.w, width}, c);
+    s.fill({r.x, r.y + width, width, r.h - 2 * width}, c);
+    s.fill({r.x + r.w - width, r.y + width, width, r.h - 2 * width}, c);
+}
+
+void Context::triangle(float x0, float y0, float x1, float y1, float x2, float y2, Color c) {
+    d->triangle(x0, y0, x1, y1, x2, y2, c);
+}
+
+namespace {
+
+// the segments of a circle: more for a larger circle
+int circleSegments(float radius) {
+    return std::max(12, std::min(128, (int)(radius * 0.75f)));
+}
+
+} // namespace
+
+void Context::circle(float cx, float cy, float radius, Color c, float width) {
+    const int n = circleSegments(radius);
+    const float step = 6.2831853f / n;
+    for (int i = 0; i < n; i++) {
+        const float a0 = i * step;
+        const float a1 = (i + 1) * step;
+        line(cx + radius * std::cos(a0), cy + radius * std::sin(a0), cx + radius * std::cos(a1), cy + radius * std::sin(a1), c, width);
+    }
+}
+
+void Context::fillCircle(float cx, float cy, float radius, Color c) {
+    Impl &s = *d;
+    const int n = circleSegments(radius);
+    const float step = 6.2831853f / n;
+    for (int i = 0; i < n; i++) {
+        const float a0 = i * step;
+        const float a1 = (i + 1) * step;
+        s.triangle(cx, cy, cx + radius * std::cos(a0), cy + radius * std::sin(a0), cx + radius * std::cos(a1), cy + radius * std::sin(a1), c);
+    }
+}
+
+bool Context::drag(const void *id, Rect r, float &dx, float &dy) {
+    Impl &s = *d;
+    uint32_t h = hashOf("drag", (uint32_t)(uintptr_t)id * 2654435761u ^ s.panelId);
+    dx = 0;
+    dy = 0;
+    const bool over = s.hover(r);
+    if (over) {
+        s.panelRects.push_back(r);
+    }
+    if (over && s.pressed && s.active == 0) {
+        s.active = h;
+        s.dragX = s.in.mouseX;
+        s.dragY = s.in.mouseY;
+    }
+    if (s.active != h || !s.in.left) {
+        return false;
+    }
+    dx = s.in.mouseX - s.dragX;
+    dy = s.in.mouseY - s.dragY;
+    s.dragX = s.in.mouseX;
+    s.dragY = s.in.mouseY;
+    return true;
+}
+
+float Context::wheel(Rect r) const {
+    return d->hover(r) ? d->in.wheel : 0;
+}
+
+float Context::mouseX() const {
+    return d->in.mouseX;
+}
+
+float Context::mouseY() const {
+    return d->in.mouseY;
 }
 void Context::bevel(Rect r, bool sunken) {
     d->bevel(r, sunken);
@@ -898,102 +1192,66 @@ bool Context::select(const char *label, int &selected, const std::vector<std::st
     return changed;
 }
 
-namespace {
-
-// the start of the UTF-8 character before the byte at, after it
-size_t previousChar(const std::string &t, size_t at) {
-    while (at > 0) {
-        at--;
-        if (((unsigned char)t[at] & 0xc0) != 0x80) {
-            break;
-        }
-    }
-    return at;
-}
-
-size_t nextChar(const std::string &t, size_t at) {
-    if (at < t.size()) {
-        at++;
-    }
-    while (at < t.size() && ((unsigned char)t[at] & 0xc0) == 0x80) {
-        at++;
-    }
-    return at;
-}
-
-} // namespace
-
 bool Context::inputText(const char *label, std::string &text, bool enabled) {
     Impl &s = *d;
     Rect r = s.next(kRowH);
     uint32_t id = s.idOf(label);
     Rect field = s.labelled(r, label);
-    bool over = s.hover(field);
-    if (over) {
-        s.hot = id;
-    }
+    return s.editText(id, field, r, text, enabled);
+}
+
+bool Context::inputInt(const char *label, int &value, int step, bool enabled) {
+    Impl &s = *d;
+    Rect r = s.next(kRowH);
+    uint32_t id = s.idOf(label);
+    Rect field = s.labelled(r, label);
+    Rect minus{field.x, field.y, field.h, field.h};
+    Rect plus{field.x + field.w - field.h, field.y, field.h, field.h};
+    Rect number{minus.x + minus.w + 1, field.y, field.w - 2 * field.h - 2, field.h};
     bool changed = false;
-    if (s.focus == id) {
-        s.focusDrawn = true;
-        bool keep = s.pressed && !over;
-        bool cancel = !enabled;
-        if (!s.in.text.empty()) {
-            s.edit.insert(s.caret, s.in.text);
-            s.caret += s.in.text.size();
+    bool minusHeld = false;
+    bool plusHeld = false;
+    if (s.behave(id ^ 0x2du, minus, enabled, &minusHeld)) {
+        value -= step;
+        changed = true;
+    }
+    if (s.behave(id ^ 0x2bu, plus, enabled, &plusHeld)) {
+        value += step;
+        changed = true;
+    }
+    std::string t = std::to_string(value);
+    if (s.editText(id, number, r, t, enabled)) {
+        char *end = nullptr;
+        long v = std::strtol(t.c_str(), &end, 10);
+        if (end != t.c_str() && *end == 0 && v != value) {
+            value = (int)v;
+            changed = true;
         }
-        for (Key k : s.in.keys) {
-            if (k == Key::BACKSPACE && s.caret > 0) {
-                size_t from = previousChar(s.edit, s.caret);
-                s.edit.erase(from, s.caret - from);
-                s.caret = from;
-            } else if (k == Key::DELETE_FORWARD && s.caret < s.edit.size()) {
-                s.edit.erase(s.caret, nextChar(s.edit, s.caret) - s.caret);
-            } else if (k == Key::LEFT) {
-                s.caret = previousChar(s.edit, s.caret);
-            } else if (k == Key::RIGHT) {
-                s.caret = nextChar(s.edit, s.caret);
-            } else if (k == Key::HOME) {
-                s.caret = 0;
-            } else if (k == Key::END) {
-                s.caret = s.edit.size();
-            } else if (k == Key::ENTER) {
-                keep = true;
-            } else if (k == Key::ESCAPE) {
-                cancel = true;
-            }
-        }
-        if (cancel) {
-            s.focus = 0;
-        } else if (keep) {
-            s.focus = 0;
-            changed = s.edit != text;
-            text = s.edit;
-        }
-    } else if (enabled && over && s.pressed && s.active == 0) {
-        s.focus = id;
-        s.focusDrawn = true;
-        s.edit = text;
-        s.caret = text.size();
     }
     if (s.visible(r)) {
-        const bool editing = s.focus == id;
-        s.box(field, editing ? kWhite : enabled ? kMenuFace : kFace, true);
-        const std::string &t = editing ? s.edit : text;
-        // the end of the text when it is longer than the field, with the caret in view
-        const float room = field.w - 10;
-        size_t start = 0;
-        const size_t end = editing ? s.caret : t.size();
-        while (start < end && s.textWidth(t.substr(start, end - start).c_str(), Font::REGULAR) > room) {
-            start = nextChar(t, start);
-        }
-        const std::string seen = t.substr(start);
-        s.textIn(field, 5, seen.c_str(), enabled ? kText : kTextOff);
-        if (editing) {
-            float x = field.x + 5 + s.textWidth(t.substr(start, s.caret - start).c_str(), Font::REGULAR);
-            s.fill({std::floor(x), field.y + 3, 1, field.h - 6}, kText);
-        }
+        s.box(minus, minusHeld ? kFacePressed : s.hot == (id ^ 0x2du) && enabled ? kFaceHot : kFace, minusHeld);
+        s.textIn(minus, 0, "-", enabled ? kText : kTextOff, Font::BOLD, true);
+        s.box(plus, plusHeld ? kFacePressed : s.hot == (id ^ 0x2bu) && enabled ? kFaceHot : kFace, plusHeld);
+        s.textIn(plus, 0, "+", enabled ? kText : kTextOff, Font::BOLD, true);
     }
     return changed;
+}
+
+bool Context::selectable(const char *label, bool selected, bool enabled) {
+    Impl &s = *d;
+    Rect r = s.next(18);
+    uint32_t id = hashOf("selectable", s.idOf(label));
+    bool click = s.behave(id, r, enabled);
+    if (s.visible(r)) {
+        if (selected) {
+            s.box(r, kBlue, true);
+        } else if (s.hot == id && enabled) {
+            s.fill(r, Color::rgb(0.6f, 0.6f, 0.66f));
+        }
+        Color ink = selected ? kWhite : enabled ? kText : kTextOff;
+        s.textIn(r, 5, shown(label).c_str(), ink);
+    }
+    return click;
 }
 
 bool Context::tabs(const char *id, int &selected, const std::vector<std::string> &names) {
@@ -1070,7 +1328,7 @@ void Context::beginBox(const char *id, float height) {
     const float top = std::max(inner.y, outer.y);
     const float bottom = std::min(inner.y + inner.h, outer.y + outer.h);
     s.clip = {inner.x, top, inner.w, std::max(0.0f, bottom - top)};
-    if (s.menuId == 0 && s.in.wheel != 0 && s.clip.contains(s.in.mouseX, s.in.mouseY)) {
+    if (s.mouseFree() && s.in.wheel != 0 && s.clip.contains(s.in.mouseX, s.in.mouseY)) {
         s.ps->scroll -= s.in.wheel * 40;
     }
     s.ps->scroll = std::max(0.0f, std::min(s.ps->scroll, std::max(0.0f, s.ps->contentH - s.clip.h)));
@@ -1396,11 +1654,63 @@ bool Context::section(const char *label, bool &open) {
     return open;
 }
 
+bool Context::treeNode(const char *label, bool defaultOpen) {
+    Impl &s = *d;
+    int saveCols = s.cols;
+    columns(1);
+    Rect r = s.next(18);
+    uint32_t id = hashOf(label, s.treeStack.empty() ? s.panelId * 31u + 11u : s.treeStack.back());
+    if (s.treeOpen.find(id) == s.treeOpen.end()) {
+        s.treeOpen[id] = defaultOpen;
+    }
+    bool &open = s.treeOpen[id];
+    if (s.behave(id, r, true)) {
+        open = !open;
+    }
+    if (s.visible(r)) {
+        if (s.hot == id) {
+            s.fill(r, Color::rgb(0.6f, 0.6f, 0.66f));
+        }
+        const float a = 3.5f;
+        const float cx = r.x + 7;
+        const float cy = r.y + r.h * 0.5f;
+        if (open) {
+            s.triangle(cx - a, cy - a * 0.6f, cx + a, cy - a * 0.6f, cx, cy + a * 0.7f, kText);
+        } else {
+            s.triangle(cx - a * 0.6f, cy - a, cx + a * 0.7f, cy, cx - a * 0.6f, cy + a, kText);
+        }
+        s.textIn({r.x + 16, r.y, r.w - 16, r.h}, 0, shown(label).c_str(), kText);
+    }
+    columns(saveCols);
+    if (open) {
+        s.treeStack.push_back(id);
+        s.indent += 14;
+    }
+    return open;
+}
+
+void Context::treePop() {
+    Impl &s = *d;
+    if (s.treeStack.empty()) {
+        return;
+    }
+    s.treeStack.pop_back();
+    s.indent = std::max(0.0f, s.indent - 14);
+}
+
 void Context::label(const char *text, Font font) {
     Impl &s = *d;
     Rect r = s.next(s.lineHeight(font) + 2);
     if (s.visible(r)) {
         s.text(r.x + 2, r.y + 1, text, kText, font, r.w - 4);
+    }
+}
+
+void Context::label(const char *text, Color color, Font font) {
+    Impl &s = *d;
+    Rect r = s.next(s.lineHeight(font) + 2);
+    if (s.visible(r)) {
+        s.text(r.x + 2, r.y + 1, text, color, font, r.w - 4);
     }
 }
 
@@ -1443,6 +1753,292 @@ void Context::table(const std::vector<std::pair<std::string, std::string>> &rows
         }
         s.text(r.x + 6, y, rows[i].first.c_str(), Color::rgb(0.75f, 0.78f, 0.9f), Font::REGULAR, vx - r.x - 10);
         s.text(vx, y, rows[i].second.c_str(), kYellow, Font::REGULAR, r.x + r.w - vx - 4);
+    }
+}
+
+void Context::beginTable(const char *id, const std::vector<std::string> &headers, const std::vector<float> &weights) {
+    Impl &s = *d;
+    s.tableCols = s.cols;
+    columns(1);
+    s.tableId = hashOf("table", s.idOf(id));
+    s.tableRowIndex = 0;
+    s.tableEdges.clear();
+    const size_t n = std::max<size_t>(1, headers.size());
+    float total = 0;
+    for (size_t i = 0; i < n; i++) {
+        total += i < weights.size() && weights[i] > 0 ? weights[i] : 1.0f;
+    }
+    float at = 0;
+    for (size_t i = 0; i < n; i++) {
+        s.tableEdges.push_back(at / total);
+        at += i < weights.size() && weights[i] > 0 ? weights[i] : 1.0f;
+    }
+    s.tableEdges.push_back(1);
+    Rect r = s.next(18);
+    // the rows touch the header and each other
+    s.cursorY -= kGap;
+    if (!s.visible(r)) {
+        return;
+    }
+    s.box(r, kHeader, false);
+    for (size_t i = 0; i < headers.size(); i++) {
+        const float x0 = r.x + r.w * s.tableEdges[i];
+        const float x1 = r.x + r.w * s.tableEdges[i + 1];
+        s.textIn({x0, r.y, x1 - x0, r.h}, 5, headers[i].c_str(), kWhite, Font::BOLD);
+    }
+}
+
+bool Context::tableRow(const std::vector<std::string> &cells, bool selected, Color background) {
+    Impl &s = *d;
+    const float lh = s.lineHeight(Font::REGULAR) + 3;
+    Rect r = s.next(lh);
+    s.cursorY -= kGap;
+    uint32_t id = s.tableId ^ ((uint32_t)(s.tableRowIndex + 1) * 2654435761u);
+    const bool odd = s.tableRowIndex % 2 == 1;
+    s.tableRowIndex++;
+    bool click = s.behave(id, r, true);
+    if (!s.visible(r)) {
+        return click;
+    }
+    Color face = odd ? Color::rgb(0.17f, 0.17f, 0.22f) : kDark;
+    if (background.a > 0) {
+        face = background;
+    }
+    if (selected) {
+        face = kBlue;
+    } else if (s.hot == id) {
+        face = Color::rgb(0.25f, 0.25f, 0.33f);
+    }
+    s.fill(r, face);
+    const Color ink = selected ? kWhite : kYellow;
+    for (size_t i = 0; i < cells.size() && i + 1 < s.tableEdges.size(); i++) {
+        const float x0 = r.x + r.w * s.tableEdges[i];
+        const float x1 = r.x + r.w * s.tableEdges[i + 1];
+        s.textIn({x0, r.y, x1 - x0, r.h}, 5, cells[i].c_str(), ink);
+    }
+    return click;
+}
+
+void Context::endTable() {
+    Impl &s = *d;
+    s.cursorY += kGap;
+    s.tableId = 0;
+    columns(s.tableCols);
+}
+
+namespace {
+
+constexpr float kItemH = 19;
+
+} // namespace
+
+void Context::beginMenuBar(Rect r) {
+    Impl &s = *d;
+    s.bar = r;
+    s.inBar = true;
+    s.barX = r.x + 4;
+    s.panelRects.push_back(r);
+    s.setClip(false, {});
+    s.box(r, kPanel, false);
+}
+
+void Context::endMenuBar() {
+    d->inBar = false;
+}
+
+bool Context::beginMenu(const char *label, bool enabled) {
+    Impl &s = *d;
+    const std::string name = shown(label);
+    if (s.popups.empty()) {
+        if (!s.inBar) {
+            return false;
+        }
+        // a title of the bar
+        uint32_t id = hashOf("menubar", hashOf(label, 2166136261u));
+        const float w = s.textWidth(name.c_str(), Font::ITALIC) + 16;
+        Rect t{s.barX, s.bar.y + 2, w, s.bar.h - 4};
+        s.barX += w + 2;
+        const bool over = s.menuId == 0 && (s.modalId == 0) && t.contains(s.in.mouseX, s.in.mouseY);
+        bool open = !s.openMenus.empty() && s.openMenus[0] == id;
+        if (enabled && over && s.pressed) {
+            s.pressed = false;
+            s.openMenus.clear();
+            if (!open) {
+                s.openMenus.push_back(id);
+            }
+            open = !open;
+        } else if (enabled && over && !s.openMenus.empty() && !open) {
+            // another menu is open: the mouse on this title opens this one
+            s.openMenus.clear();
+            s.openMenus.push_back(id);
+            open = true;
+        }
+        // IRIX: the open title in relief, on the gray of the bar
+        if (open) {
+            s.box(t, kMenuFace, false);
+        } else if (over && enabled) {
+            s.fill(t, kFaceHot);
+        }
+        s.textIn(t, 0, name.c_str(), enabled ? kText : kTextOff, Font::ITALIC, true);
+        if (!open) {
+            return false;
+        }
+        s.swapLayer();
+        s.setClip(false, {});
+        float width = s.popupWidths.count(id) ? s.popupWidths[id] : 160.0f;
+        s.popups.push_back({id, 1, t.x, s.bar.y + s.bar.h, s.bar.y + s.bar.h, width, 0});
+        return true;
+    }
+    // a submenu: a row of the list with an arrow
+    Impl::Popup &p = s.popups.back();
+    uint32_t id = hashOf(label, p.id * 31u + 7u);
+    Rect r{p.x, p.y, p.width, kItemH};
+    p.y += kItemH;
+    p.widest = std::max(p.widest, s.textWidth(name.c_str(), Font::ITALIC) + 44);
+    s.popupRects.push_back(r);
+    s.panelRects.push_back(r);
+    const bool over = r.contains(s.in.mouseX, s.in.mouseY);
+    const size_t level = (size_t)p.level;
+    if (enabled && over) {
+        s.openMenus.resize(level);
+        s.openMenus.push_back(id);
+    }
+    const bool open = s.openMenus.size() > level && s.openMenus[level] == id;
+    s.fill(r, kMenuFace);
+    if (open) {
+        s.bevel({r.x + 2, r.y + 1, r.w - 4, r.h - 2}, false);
+    }
+    s.textIn(r, 16, name.c_str(), enabled ? kText : kTextOff, Font::ITALIC);
+    const float a = 3.5f;
+    const float cx = r.x + r.w - 10;
+    const float cy = r.y + r.h * 0.5f;
+    s.triangle(cx - a * 0.6f, cy - a, cx + a * 0.7f, cy, cx - a * 0.6f, cy + a, kTextOff);
+    if (!open) {
+        return false;
+    }
+    float width = s.popupWidths.count(id) ? s.popupWidths[id] : 160.0f;
+    float x = r.x + r.w;
+    if (x + width > s.width) {
+        x = std::max(0.0f, r.x - width);
+    }
+    s.popups.push_back({id, p.level + 1, x, r.y, r.y, width, 0});
+    return true;
+}
+
+void Context::endMenu() {
+    Impl &s = *d;
+    if (s.popups.empty()) {
+        return;
+    }
+    const Impl::Popup p = s.popups.back();
+    s.popups.pop_back();
+    s.popupWidths[p.id] = std::max(120.0f, p.widest);
+    // IRIX: the list is one block in relief
+    s.bevel({p.x, p.top, p.width, p.y - p.top}, false);
+    if (s.popups.empty() && s.inOverlay) {
+        s.swapLayer();
+    }
+}
+
+bool Context::menuItem(const char *label, bool checked, bool enabled) {
+    Impl &s = *d;
+    if (s.popups.empty()) {
+        return false;
+    }
+    Impl::Popup &p = s.popups.back();
+    const std::string name = shown(label);
+    Rect r{p.x, p.y, p.width, kItemH};
+    p.y += kItemH;
+    p.widest = std::max(p.widest, s.textWidth(name.c_str(), Font::ITALIC) + 30);
+    s.popupRects.push_back(r);
+    s.panelRects.push_back(r);
+    const bool over = r.contains(s.in.mouseX, s.in.mouseY);
+    if (over) {
+        // the mouse on an item closes the submenus of its list
+        s.openMenus.resize((size_t)p.level);
+    }
+    bool click = false;
+    if (enabled && over && s.released) {
+        click = true;
+        s.released = false;
+        s.openMenus.clear();
+    }
+    s.fill(r, kMenuFace);
+    if (over && enabled) {
+        s.bevel({r.x + 2, r.y + 1, r.w - 4, r.h - 2}, false);
+    }
+    if (checked) {
+        s.light(r.x + 8, r.y + r.h * 0.5f, 3, true, enabled);
+    }
+    s.textIn(r, 16, name.c_str(), enabled ? kText : kTextOff, Font::ITALIC);
+    return click;
+}
+
+bool Context::menuCheck(const char *label, bool &checked, bool enabled) {
+    if (menuItem(label, checked, enabled)) {
+        checked = !checked;
+        return true;
+    }
+    return false;
+}
+
+void Context::menuSeparator() {
+    Impl &s = *d;
+    if (s.popups.empty()) {
+        return;
+    }
+    Impl::Popup &p = s.popups.back();
+    Rect r{p.x, p.y, p.width, 7};
+    p.y += 7;
+    s.popupRects.push_back(r);
+    s.panelRects.push_back(r);
+    s.fill(r, kMenuFace);
+    s.fill({r.x + 1, r.y + 3, r.w - 2, 1}, kLow);
+    s.fill({r.x + 1, r.y + 4, r.w - 2, 1}, kHigh);
+}
+
+void Context::separator() {
+    Impl &s = *d;
+    int saveCols = s.cols;
+    columns(1);
+    Rect r = s.next(4);
+    if (s.visible(r)) {
+        s.fill({r.x, r.y + 1, r.w, 1}, kLow);
+        s.fill({r.x, r.y + 2, r.w, 1}, kHigh);
+    }
+    columns(saveCols);
+}
+
+void Context::openModal(const char *id) {
+    d->modalId = hashOf(id, 2166136261u);
+    d->modalOpen = true;
+}
+
+void Context::closeModal() {
+    d->modalId = 0;
+}
+
+bool Context::beginModal(const char *id, const char *title, float width, float height) {
+    Impl &s = *d;
+    if (s.modalId == 0 || s.modalId != hashOf(id, 2166136261u)) {
+        return false;
+    }
+    s.setClip(false, {});
+    s.fill({0, 0, (float)s.width, (float)s.height}, Color{0, 0, 0, 110});
+    s.inModal = true;
+    s.modalOpen = true;
+    const float w = std::min(width, (float)s.width);
+    const float h = std::min(height, (float)s.height);
+    beginPanel(id, {std::floor((s.width - w) * 0.5f), std::floor((s.height - h) * 0.5f), w, h}, title, &s.modalOpen);
+    return true;
+}
+
+void Context::endModal() {
+    Impl &s = *d;
+    endPanel();
+    s.inModal = false;
+    if (!s.modalOpen) {
+        s.modalId = 0;
     }
 }
 

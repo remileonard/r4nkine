@@ -1138,8 +1138,84 @@ Each widget returns a value or changes a variable. These widgets exist:
 | Table | `table` | Shows rows of text |
 | Plot | `plot` | Shows values up to a maximum |
 | Tree | `treeRow` | Shows one row of a graph |
+| Tree node | `treeNode`, `treePop` | Opens or closes the widgets after it, indented; the GUI keeps the state |
+| Number field | `inputInt` | Changes an `int`: the buttons "-" and "+" add a step, a click on the number edits it |
+| List row | `selectable` | Returns `true` when the user clicks the row |
+| Label in a color | `label` with a `Color` | Shows a line of text in the color |
+| Table of columns | `beginTable`, `tableRow`, `endTable` | Shows rows under headers; `tableRow` returns `true` when the user clicks the row |
 
 Use `beginBox` and `endBox` to make an area with a frame and its own scroll bar.
+
+### 12.2.1 Modal panel
+
+A modal panel is at the center of the window, over a dark layer. While it is open, only its widgets use the mouse. Call `openModal` to open it. Call `beginModal` after the other panels of the frame. The cross of the panel or `closeModal` closes it.
+
+```cpp
+if (gui.button("About")) {
+    gui.openModal("about");
+}
+// the other panels
+if (gui.beginModal("about", "About", 260, 120)) {
+    gui.message("R4nkine");
+    if (gui.button("Close")) {
+        gui.closeModal();
+    }
+    gui.endModal();
+}
+```
+
+### 12.2.2 Menus
+
+A bar of menus is a rectangle, for example the top of the window. Call `beginMenuBar` before the panels. In the bar, `beginMenu` is a title: a click opens its list. In a list, `beginMenu` is a submenu: it opens when the mouse is on it. `beginMenu` returns `true` when the list is open; then call `endMenu`. The lists are drawn over the panels. A click out of the lists closes them.
+
+The menus follow the menus of the IRIX desktop: the text is italic (`Font::ITALIC`, Liberation Sans Italic), a list is one gray block in relief, and the item under the mouse and the open item are in relief.
+
+| Function | Result |
+| --- | --- |
+| `menuItem(label)` | Returns `true` when the user clicks the item. The click closes the lists |
+| `menuItem(label, checked)` | Shows a light at the left of the item when `checked` is `true` |
+| `menuCheck(label, checked)` | Changes `checked` when the user clicks the item |
+| `menuSeparator` | Shows a line between two groups of items |
+
+```cpp
+gui.beginMenuBar({0, 0, (float)width, 22});
+if (gui.beginMenu("File")) {
+    if (gui.beginMenu("Open")) {
+        if (gui.menuItem("Mission")) {
+            openMission();
+        }
+        gui.endMenu();
+    }
+    gui.menuSeparator();
+    if (gui.menuItem("Exit")) {
+        running = false;
+    }
+    gui.endMenu();
+}
+if (gui.beginMenu("View")) {
+    gui.menuCheck("Map", showMap);
+    gui.endMenu();
+}
+gui.endMenuBar();
+```
+
+Use `separator` to show a line between two groups of widgets in a panel.
+
+### 12.2.3 Canvas
+
+A canvas is a rectangle to draw in freely. In a panel, get its rectangle from `next`. The canvas is clipped to its rectangle and to the panel.
+
+| Function | Result |
+| --- | --- |
+| `line`, `rect`, `circle` | Draws a line or an outline |
+| `fill`, `triangle`, `fillCircle` | Draws a filled shape |
+| `text` | Draws text in a color |
+| `clickable` | Returns `true` when the user clicks a rectangle |
+| `drag` | Returns `true` while the user drags with the left button, with the movement since the last frame |
+| `wheel` | Returns the notches of the wheel when the mouse is over a rectangle |
+| `mouseX`, `mouseY` | Return the position of the mouse |
+
+Call `drag` after `clickable`: then a press on a clickable part does not start a drag. The example `ui_panel` shows a map that the mouse moves and zooms.
 
 ### 12.3 Input
 

@@ -59,7 +59,12 @@ public:
     }
     void setMatrix(const Mat4 &m) {
         matrix_ = m;
+        identity_ = m == Mat4(1.0f);
         markDirty();
+    }
+    // the matrix is the identity: the traversals skip its products (most groups only hold children)
+    bool identity() const {
+        return identity_;
     }
 
     // a node may have several parents
@@ -124,6 +129,7 @@ private:
     NodeType type_;
     std::string name_;
     Mat4 matrix_;
+    bool identity_ = true;
     std::vector<NodePtr> children_;
     std::vector<Node *> parents_;
     Sphere bounds_;

@@ -1,5 +1,5 @@
 // bake_font.cpp - bakes the Latin-1 glyphs of r4::ui into one 8-bit atlas, src/ui/font_data.inc (committed; needs stb_truetype).
-// Usage: bake_font LiberationSans-Regular.ttf LiberationSans-Bold.ttf > src/ui/font_data.inc
+// Usage: bake_font LiberationSans-Regular.ttf LiberationSans-Bold.ttf LiberationSans-Italic.ttf > src/ui/font_data.inc
 //
 #define STB_TRUETYPE_IMPLEMENTATION
 #define STB_RECT_PACK_IMPLEMENTATION
@@ -30,12 +30,12 @@ struct Face {
 };
 
 int main(int argc, char **argv) {
-    if (argc < 3) {
-        std::fprintf(stderr, "usage: bake_font regular.ttf bold.ttf\n");
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: bake_font regular.ttf bold.ttf italic.ttf\n");
         return 1;
     }
-    std::vector<std::vector<unsigned char>> ttf(2);
-    for (int i = 0; i < 2; i++) {
+    std::vector<std::vector<unsigned char>> ttf(3);
+    for (int i = 0; i < 3; i++) {
         FILE *f = std::fopen(argv[1 + i], "rb");
         if (!f) {
             return 1;
@@ -48,10 +48,10 @@ int main(int argc, char **argv) {
         }
         std::fclose(f);
     }
-    const Face faces[] = {{0, 13, "regular"}, {1, 13, "bold"}, {0, 11, "small"}, {1, 16, "title"}, {0, 26, "regular 2x"}, {1, 26, "bold 2x"}, {0, 22, "small 2x"}, {1, 32, "title 2x"}};
-    const int nf = 8;
+    const Face faces[] = {{0, 13, "regular"}, {1, 13, "bold"}, {0, 11, "small"}, {1, 16, "title"}, {0, 26, "regular 2x"}, {1, 26, "bold 2x"}, {0, 22, "small 2x"}, {1, 32, "title 2x"}, {2, 13, "italic"}, {2, 26, "italic 2x"}};
+    const int nf = 10;
     const int W = 1024;
-    const int H = 256;
+    const int H = 512;
     std::vector<unsigned char> atlas(W * H);
     stbtt_pack_context pc;
     stbtt_PackBegin(&pc, atlas.data(), W, H - 4, W, 1, nullptr);
@@ -80,8 +80,8 @@ int main(int argc, char **argv) {
     atlas[(H - 2) * W + W - 1] = 255;
     atlas[(H - 2) * W + W - 2] = 255;
 
-    std::printf("// font_data.inc - made by tools/bake_font.cpp from Liberation Sans 2.1\n"
-                "// (Regular and Bold). The glyphs are under the SIL Open Font License 1.1:\n"
+    std::printf("// font_data.inc - made by tools/bake_font.cpp from Liberation Sans 2.1.5\n"
+                "// (Regular, Bold and Italic). The glyphs are under the SIL Open Font License 1.1:\n"
                 "// see src/ui/OFL.txt. Do not edit.\n\n");
     std::printf("constexpr int kAtlasWidth = %d, kAtlasHeight = %d;\n", W, H);
     std::printf("constexpr int kFontCount = %d;\n", nf);

@@ -40,7 +40,8 @@ enum class Font {
     REGULAR,
     BOLD,
     SMALL,
-    TITLE
+    TITLE,
+    ITALIC
 };
 
 // the keys that a text field uses
@@ -103,6 +104,11 @@ public:
     // the label on the left, the text on the right: a click edits it, Enter or a click elsewhere keeps it (true when it
     // changed), Escape gives it back
     bool inputText(const char *label, std::string &text, bool enabled = true);
+    // the label on the left, the value on the right between "-" and "+": the buttons add step, a click on the value
+    // edits it as a text field; true when it changed
+    bool inputInt(const char *label, int &value, int step = 1, bool enabled = true);
+    // a row of a list that the user selects; true when it is clicked
+    bool selectable(const char *label, bool selected, bool enabled = true);
     // a row of tabs over the width of the panel; true when the selected one changed
     bool tabs(const char *id, int &selected, const std::vector<std::string> &names);
     // a framed area of the panel with its own scroll and scroll bar, the rest of the panel when height is 0; the widgets
@@ -116,10 +122,43 @@ public:
     bool color(const char *label, Vec3 &color);
     // folds the widgets after it: the caller skips them
     bool section(const char *label, bool &open);
+    // a row with an arrow that opens the widgets after it, which are indented until treePop; the GUI keeps if it is open.
+    // True when it is open: then call treePop after its widgets. defaultOpen: the state before the first click.
+    bool treeNode(const char *label, bool defaultOpen = false);
+    void treePop();
     void label(const char *text, Font font = Font::REGULAR);
+    void label(const char *text, Color color, Font font = Font::REGULAR);
     // one line or several ("\n")
     void message(const char *text);
     void table(const std::vector<std::pair<std::string, std::string>> &rows);
+    // a table of columns under a row of headers; weights: the relative widths of the columns, equal when it is empty
+    void beginTable(const char *id, const std::vector<std::string> &headers, const std::vector<float> &weights = {});
+    // one row of the table; true when it is clicked; background: no color when its alpha is 0
+    bool tableRow(const std::vector<std::string> &cells, bool selected = false, Color background = {0, 0, 0, 0});
+    void endTable();
+
+    // a bar of menus in r, for example the top of the window: call it before the panels. beginMenu in the bar is a
+    // title that opens a list on a click; beginMenu in a list is a submenu that opens when the mouse is on it. Both are
+    // true when the list is open, then call endMenu. The lists are drawn over the panels.
+    void beginMenuBar(Rect r);
+    void endMenuBar();
+    bool beginMenu(const char *label, bool enabled = true);
+    void endMenu();
+    // an item of a list; true when it is clicked, which closes the lists; checked: a light at its left
+    bool menuItem(const char *label, bool checked = false, bool enabled = true);
+    // an item that changes checked on a click
+    bool menuCheck(const char *label, bool &checked, bool enabled = true);
+    void menuSeparator();
+    // a line across the panel between two groups of widgets
+    void separator();
+
+    // a modal panel at the center of the window, with a dark layer under it: while it is open, only its widgets use the
+    // mouse. openModal opens it, its cross or closeModal closes it. Call beginModal after the other panels of the frame;
+    // it is true when the panel is open, then call endModal.
+    void openModal(const char *id);
+    void closeModal();
+    bool beginModal(const char *id, const char *title, float width, float height);
+    void endModal();
     // from 0 to max, with a text over it
     void plot(const float *values, int count, float max, Color curve, const char *overlay, float height = 52);
 
@@ -139,13 +178,27 @@ public:
     void image(gpu::TextureHandle texture, float aspect, float maxHeight = 0);
     void image(gpu::TextureHandle texture, Rect r);
 
-    // a rectangle of the window to draw in freely, clipped; the mouse is the GUI's only over its clickable parts
+    // a rectangle of the window to draw in freely, clipped; the mouse is the GUI's only over its clickable parts.
+    // In a panel, give it a rectangle from next(): it is clipped to the panel too.
     void beginCanvas(const char *id, Rect r);
     void endCanvas();
     // id: anything unique
     bool clickable(const void *id, Rect r);
     bool hovered(Rect r) const;
+    // true while the left button drags from a press in r; dx, dy: the movement of the mouse since the last frame.
+    // Call it after the clickable parts in r: a press on a clickable part does not start a drag.
+    bool drag(const void *id, Rect r, float &dx, float &dy);
+    // the notches of the wheel when the mouse is over r, else 0
+    float wheel(Rect r) const;
+    // points, from the top left
+    float mouseX() const;
+    float mouseY() const;
     void line(float x0, float y0, float x1, float y1, Color c, float width = 1);
+    // the outline of a rectangle, inside it
+    void rect(Rect r, Color c, float width = 1);
+    void triangle(float x0, float y0, float x1, float y1, float x2, float y2, Color c);
+    void circle(float cx, float cy, float radius, Color c, float width = 1);
+    void fillCircle(float cx, float cy, float radius, Color c);
     Rect next(float height);
     void fill(Rect r, Color c);
     void bevel(Rect r, bool sunken);
