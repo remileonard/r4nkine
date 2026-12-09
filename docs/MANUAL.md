@@ -711,6 +711,8 @@ The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
 
+The subfaces of OpenFlight are decals (`Material::decal`). A subface of a subface has a higher `Material::decalLevel`: the renderer moves each level nearer to the eye than the level under it (a polygon offset of `-level`, `-4 * level`). Thus the marks on a taxiway do not fight with the taxiway, and the taxiway does not fight with the grass.
+
 A texture of OpenFlight can have a `.attr` file next to it (`road.rgb.attr`). The loader reads these values from it:
 
 - The wrap of u and v: repeat or clamp (`Image::clampS`, `Image::clampT`).

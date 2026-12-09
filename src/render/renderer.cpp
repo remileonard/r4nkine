@@ -656,7 +656,7 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
     bool blend = m.alpha == assets::AlphaMode::BLEND;
     bool additive = m.alpha == assets::AlphaMode::ADDITIVE;
     bool multiply = m.alpha == assets::AlphaMode::MULTIPLY;
-    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u);
+    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (m.decal ? (uint32_t)std::clamp(m.decalLevel, 1, 7) << 20 : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u);
     auto it = pipelines_.find(key);
     if (it != pipelines_.end()) {
         return it->second;
@@ -677,8 +677,10 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
     }
     d.wireframe = wireframe_ && tris;
     if (m.decal && !m.depthEqual) {
-        d.polygonOffsetFactor = -1;
-        d.polygonOffsetUnits = -2;
+        // each level over the one under it
+        const float level = (float)std::clamp(m.decalLevel, 1, 7);
+        d.polygonOffsetFactor = -level;
+        d.polygonOffsetUnits = -4 * level;
     }
     gpu::PipelineHandle p = device_.createPipeline(d);
     pipelines_[key] = p;

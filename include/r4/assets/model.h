@@ -82,6 +82,8 @@ struct Material {
     float alphaTest = 0;
     // drawn over the coplanar faces drawn before it
     bool decal = false;
+    // with decal: the level of the decal, a higher level drawn over a lower one (the subfaces of the subfaces of OpenFlight)
+    int decalLevel = 1;
     // the bin of its draws, the lower first, as the bins of Performer; below 0 the background bins, drawn before all the others, blended or not
     int drawOrder = 0;
     // off: drawn whatever the depth already there

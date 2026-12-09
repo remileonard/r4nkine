@@ -176,7 +176,7 @@ struct Batch {
     int material;
     int drawtype;
     bool transp;
-    bool decal;
+    int decal; // the level of the subface, 0 none
     bool alphatex;
     bool vcolors;
     Vec4 color;
@@ -332,7 +332,7 @@ struct File {
         bool alpha = fc.texture >= 0 && alphatex.count(fc.texture) && alphatex[fc.texture];
         bool transp = fc.color.w < 1 || fc.templ == 1 || fc.templ == 2 || fc.templ == 4 || (m && m->alpha < 1);
         bool billboard = fc.templ == 2 || fc.templ == 4;
-        bool decal = fc.subface > 0;
+        int decal = fc.subface;
         int drawtype = points ? DRAW_LIGHT_POINTS : lines ? DRAW_WIRE_CLOSED : fc.drawtype;
         Vec3 fn;
         double center[3] = {0, 0, 0};
@@ -436,7 +436,8 @@ struct File {
             mat.textureBlend = sh.blendImages.count(t->second) > 0;
         }
         mat.doubleSided = !(b.drawtype == DRAW_SOLID_CULLED && !b.decal);
-        mat.decal = b.decal;
+        mat.decal = b.decal > 0;
+        mat.decalLevel = std::max(b.decal, 1);
         if (b.alphatex) {
             mat.alpha = AlphaMode::MASK;
             mat.alphaCutoff = 0.5f;
@@ -450,7 +451,7 @@ struct File {
     }
 
     void build() {
-        std::map<std::tuple<int, int, int, bool, bool, bool, bool, float, float, float, float>, int> mats;
+        std::map<std::tuple<int, int, int, bool, int, bool, bool, float, float, float, float>, int> mats;
         auto materialOf = [&](const Batch &b) {
             auto key = std::make_tuple(b.texture, b.material, b.drawtype, b.transp, b.decal, b.alphatex, b.vcolors, b.color.x, b.color.y, b.color.z, b.color.w);
             auto it = mats.find(key);

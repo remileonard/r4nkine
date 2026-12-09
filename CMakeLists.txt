@@ -15,6 +15,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# MinGW: the printf family of the C standard (%zu), not the one of msvcrt
+if(MINGW)
+    add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
+endif()
+
 option(R4_BUILD_APPS "Build r4fly (needs SDL2)" ON)
 option(R4_BUILD_EXAMPLES "Build the examples (with R4_BUILD_APPS)" ON)
 option(R4_BUILD_TESTS "Build the tests" ON)
