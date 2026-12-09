@@ -689,6 +689,7 @@ R4nkine has loaders for these formats:
 | IRIS Performer, versions 1, 2 and 18 | `.pfb` | `loadPFB` |
 | Designer's Workbench | `.dwb` | `loadDWB` |
 | OpenFlight, versions 11, 12 and 14.2 | `.flt` | `loadFLT` |
+| Compressed OpenFlight of the SGI demos | `.cflt` | `loadFLT` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
 
@@ -704,6 +705,8 @@ An OBJ file without a `.mtl` can name its materials with these conventions. A `.
 The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
+
+A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) takes the n first characters of the name before it in the file: `////////////////////texture/road.rgb` after `/DATABASE/hong_kong/texture/fence.int` is `/DATABASE/hong_kong/texture/road.rgb`.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
@@ -749,9 +752,9 @@ The library reads these image formats: SGI, PPM, PGM, PNG, JPEG, BMP, TGA and GI
 
 A model can refer to other files. For example, a model refers to its textures. The library searches for these files in this order:
 
-1. The folder of the model.
-2. The folders next to it, named `../textures` and `textures`.
-3. The search paths that the program adds.
+1. The path as it is given: next to the model, and in the search paths for a relative path.
+2. The ends of the path, from the longest: next to the model, in the folder above it, and in the search paths. Thus, the absolute paths of a database (`/DATABASE/hong_kong/texture/road.rgb`) are found in a copy of its folders (`hong_kong/texture/road.rgb`, next to `hong_kong/hk_sgi_demo.cflt` or next to `hong_kong/models/`).
+3. The name of the file: in the folder of the model, in the folders next to it named `../textures` and `textures`, and in the search paths that the program adds.
 
 Add a search path with `addSearchPath`:
 

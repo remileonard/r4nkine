@@ -157,6 +157,21 @@ std::string findAsset(const std::string &dir, const std::string &name) {
     }
     size_t s = name.find_last_of("/\\");
     std::string base = s == std::string::npos ? name : name.substr(s + 1);
+    // the ends of the path, from the longest: a database copied with its folders ("/DATABASE/town/texture/road.rgb" in
+    // town/texture/road.rgb, next to the file or above it, or on the search paths)
+    for (size_t i = name.find_first_of("/\\", 1); i != std::string::npos && i < s; i = name.find_first_of("/\\", i + 1)) {
+        const std::string tail = name.substr(i + 1);
+        for (const std::string &p : {dir + tail, dir + "../" + tail}) {
+            if (fileExists(p)) {
+                return p;
+            }
+        }
+        for (const std::string &p : paths()) {
+            if (fileExists(p + tail)) {
+                return p + tail;
+            }
+        }
+    }
     for (const std::string &p : {dir + base, dir + "../textures/" + base, dir + "textures/" + base, base}) {
         if (fileExists(p)) {
             return p;
@@ -184,7 +199,7 @@ static std::string extensionOf(const std::string &path) {
 }
 
 std::vector<std::string> modelExtensions() {
-    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "gltf", "glb"};
+    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "gltf", "glb"};
     std::vector<std::string> all = own;
     for (const std::string &e : assimpExtensions()) {
         if (std::find(own.begin(), own.end(), e) == own.end()) {
@@ -217,7 +232,7 @@ std::shared_ptr<Model> loadModel(const std::string &path, std::string *error) {
     if (ext == "gset") {
         return loadGSet(path, error);
     }
-    if (ext == "flt") {
+    if (ext == "flt" || ext == "cflt") {
         return loadFLT(path, error);
     }
     if (ext == "gltf" || ext == "glb") {

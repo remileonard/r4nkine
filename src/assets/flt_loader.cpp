@@ -1,4 +1,5 @@
-// flt_loader.cpp - OpenFlight (.flt) 14.2 and the older versions 11 and 12, Z-up; port of src/porting/performer/pfd_flt.c.
+// flt_loader.cpp - OpenFlight (.flt) 14.2 and the older versions 11 and 12, and the compressed OpenFlight of the SGI demos
+// (.cflt: the names compressed by their beginning), Z-up; port of src/porting/performer/pfd_flt.c.
 // The faces are gathered into meshes by texture, material and mode under each node; the .attr files give the wrap of the textures.
 #include "r4/assets/model.h"
 
@@ -154,6 +155,22 @@ struct File {
     std::vector<FMaterial> materials = std::vector<FMaterial>(256);
     int nmaterials = 0;
     std::map<int, int> textures; // index -> image
+    // the last file name of the file: a name of the .cflt starts with n slashes for its n first characters
+    std::string lastName;
+
+    // the names of the .cflt (the compressed OpenFlight of the SGI demos) are compressed by their beginning: "////texture/a.rgb"
+    // after "/db/model.flt" is "/db/texture/a.rgb". One slash is a path from the root, as in a .flt
+    std::string expandName(std::string name) {
+        size_t n = 0;
+        while (n < name.size() && name[n] == '/') {
+            n++;
+        }
+        if (n >= 2 && n <= lastName.size()) {
+            name = lastName.substr(0, n) + name.substr(n);
+        }
+        lastName = name;
+        return name;
+    }
     std::map<int, bool> alphatex;
     std::vector<int> vindex;
     long vpalStart = -1;
@@ -437,6 +454,7 @@ struct File {
         if (idx < 0 || idx >= 1024) {
             return;
         }
+        name = expandName(name);
         std::string path = findFile(dir, name);
         if (path.empty()) {
             std::fprintf(stderr, "r4: flt: texture %s not found\n", name.c_str());
@@ -618,6 +636,7 @@ struct File {
                     if (lt != std::string::npos) {
                         ref.erase(lt);
                     }
+                    ref = expandName(ref);
                     std::string found = findFile(dir, ref);
                     if (found.empty()) {
                         std::fprintf(stderr, "r4: flt: %s not found\n", ref.c_str());

@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 using namespace r4;
@@ -225,8 +226,8 @@ static void testLoaders(const std::string &dir) {
 static void testLegacyFormats(const std::string &dir) {
     std::string err;
     auto ext = assets::modelExtensions();
-    // the 11 formats of R4nkine first, then those of Assimp when it is there
-    CHECK(ext.size() >= 11 && ext[0] == "obj" && ext[10] == "glb");
+    // the 12 formats of R4nkine first, then those of Assimp when it is there
+    CHECK(ext.size() >= 12 && ext[0] == "obj" && ext[9] == "cflt" && ext[11] == "glb");
 
     auto d = assets::loadModel(dir + "/plane.d", &err);
     CHECK(d != nullptr);
@@ -943,6 +944,26 @@ static void testPfi() {
     CHECK(!assets::decodeImage(d.data(), d.size(), img, &err));
 }
 
+// the compressed OpenFlight (.cflt) is read as a .flt; an absolute path of a database is found by its end in a copied tree
+static void testCfltAndPaths(const std::string &dir) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "r4_tests_db";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "hk" / "texture", ec);
+    fs::create_directories(root / "hk" / "models", ec);
+    fs::copy_file(dir + "/rgb2x2.rgb", root / "hk" / "texture" / "road.rgb", fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(dir + "/tri.flt", root / "hk" / "town.cflt", fs::copy_options::overwrite_existing, ec);
+    const std::string hk = (root / "hk").string() + "/";
+    CHECK(assets::findAsset(hk, "/DATABASE/hong_kong/texture/road.rgb") == hk + "texture/road.rgb");
+    CHECK(assets::findAsset(hk + "models/", "/DATABASE/hong_kong/texture/road.rgb") == hk + "models/../texture/road.rgb");
+    CHECK(assets::findAsset(hk, "/DATABASE/hong_kong/texture/none.rgb").empty());
+    std::string err;
+    auto m = assets::loadModel(hk + "town.cflt", &err);
+    CHECK(m && !m->meshes.empty());
+    fs::remove_all(root, ec);
+}
+
 int main(int argc, char **argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/data";
     testMath();
@@ -955,6 +976,7 @@ int main(int argc, char **argv) {
     testViewer();
     testCameraPath();
     testPfi();
+    testCfltAndPaths(dir);
     testLoaders(dir);
     testLegacyFormats(dir);
     testStep2(dir);
