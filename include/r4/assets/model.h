@@ -21,6 +21,9 @@ struct Image {
     bool clampS = false; // else repeated
     bool clampT = false;
     bool mipmaps = true;
+    // the texels drawn as squares (point sampling), when the image is made bigger or smaller
+    bool nearestMag = false;
+    bool nearestMin = false;
     bool valid() const {
         return width > 0 && height > 0 && channels > 0;
     }
@@ -63,6 +66,9 @@ struct Material {
     int occlusionImage = -1;
     float occlusionStrength = 1;
     bool sphereMap = false;
+    // the BLEND texture environment of OpenGL 1 with a white blend color: the grey of the texture takes the color to white,
+    // and its alpha multiplies the alpha (the clouds and the sky of OpenFlight); else the texture multiplies the color
+    bool textureBlend = false;
     AlphaMode alpha = AlphaMode::NONE;
     float alphaCutoff = 0.5f;
     bool doubleSided = false;

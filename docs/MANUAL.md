@@ -711,6 +711,12 @@ The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
 
+A texture of OpenFlight can have a `.attr` file next to it (`road.rgb.attr`). The loader reads these values from it:
+
+- The wrap of u and v: repeat or clamp (`Image::clampS`, `Image::clampT`).
+- The point filters: a minify or magnify filter of 0 sets `Image::nearestMin` or `Image::nearestMag`. The texels are then squares.
+- The environment `BLEND`: it sets `Material::textureBlend`. The grey of the texture takes the color of the face to white, and the alpha of the texture multiplies the alpha. The sky of the SGI demos uses it. Other environments multiply the color by the texture.
+
 A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) takes the n first characters of the name before it in the file: `////////////////////texture/road.rgb` after `/DATABASE/hong_kong/texture/fence.int` is `/DATABASE/hong_kong/texture/road.rgb`.
 
 The OpenFlight loader reads the routes of the SGI demos. These routes are comments that start with `*PF`:

@@ -66,6 +66,8 @@ Image imageOf(const Image &like, int w, int h, const std::vector<Pixel> &px) {
     out.clampS = like.clampS;
     out.clampT = like.clampT;
     out.mipmaps = like.mipmaps;
+    out.nearestMag = like.nearestMag;
+    out.nearestMin = like.nearestMin;
     out.width = w;
     out.height = h;
     out.channels = 4;

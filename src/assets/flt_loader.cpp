@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -189,6 +190,7 @@ struct Shared {
     int files = 0;                     // the files read: the first one gives the views
     std::map<std::string, int> refs;   // external file -> node index
     std::map<std::string, int> images; // image path -> index
+    std::set<int> blendImages;         // the images of the BLEND environment
     int depth = 0;
     explicit Shared(Model &m) : model(m) {
     }
@@ -431,6 +433,7 @@ struct File {
         auto t = textures.find(b.texture);
         if (t != textures.end()) {
             mat.diffuseImage = t->second;
+            mat.textureBlend = sh.blendImages.count(t->second) > 0;
         }
         mat.doubleSided = !(b.drawtype == DRAW_SOLID_CULLED && !b.decal);
         mat.decal = b.decal;
@@ -485,14 +488,19 @@ struct File {
         }
     }
 
-    // the wrap of u at 40 and of v at 44: 0 repeat, 1 clamp, 3 the method at 36
-    static void readAttr(Image &img, const std::string &path) {
+    // the filters at 28 (minify) and 32 (magnify): 0 the point; the wrap of u at 40 and of v at 44: 0 repeat, 1 clamp, 3 the
+    // method at 36; the environment at 60: 1 BLEND. Gives true for BLEND.
+    static bool readAttr(Image &img, const std::string &path) {
         FILE *fp = std::fopen((path + ".attr").c_str(), "rb");
         if (!fp) {
-            return;
+            return false;
         }
-        unsigned char a[48];
+        unsigned char a[64];
+        bool blend = false;
         if (std::fread(a, 1, sizeof a, fp) == sizeof a) {
+            img.nearestMin = sbe32(a + 28) == 0;
+            img.nearestMag = sbe32(a + 32) == 0;
+            blend = sbe32(a + 60) == 1;
             int method = sbe32(a + 36);
             for (int k = 0; k < 2; k++) {
                 int w = sbe32(a + 40 + 4 * k);
@@ -503,6 +511,7 @@ struct File {
             }
         }
         std::fclose(fp);
+        return blend;
     }
 
     void loadTexture(const unsigned char *r, int len) {
@@ -531,8 +540,10 @@ struct File {
             std::string err;
             image = -1;
             if (loadImage(path, img, &err)) {
-                readAttr(img, path);
                 image = (int)model.images.size();
+                if (readAttr(img, path)) {
+                    sh.blendImages.insert(image);
+                }
                 model.images.push_back(std::move(img));
             } else {
                 std::fprintf(stderr, "r4: flt: %s\n", err.c_str());

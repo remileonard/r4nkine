@@ -57,7 +57,7 @@ struct MaterialBlock {
     float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none)
     float pbr2[4];      // metallic-roughness texture (1: there), strength of the occlusion texture (0: none)
     float effect[4];    // uv scroll by second (u, v), distances of the fade (start, end)
-    float effect2[4];   // multiply (1)
+    float effect2[4];   // multiply (1), texture blend (1)
 };
 
 // the matrix of a placement in the vertex shader, as Instancer::matrixOf, grown by drawUp.w
@@ -372,13 +372,16 @@ void main() {
         fragColor = vec4(fogged(base.rgb), base.a);
         return;
     }
-    if (flags.x > 0.5 && options.x > 0.5) {
-        base *= texture(diffuseMap, uv);
-    } else if (flags.x > 0.5) {
-        base *= textureMean;
-    }
     if (flags.z > 0.5) {
         base *= vColor;
+    }
+    if (flags.x > 0.5) {
+        vec4 t = options.x > 0.5 ? texture(diffuseMap, uv) : textureMean;
+        if (effect2.y > 0.5) {
+            base = vec4(mix(base.rgb, vec3(1.0), t.r), base.a * t.a);
+        } else {
+            base *= t;
+        }
     }
     if (flags.y > 0.0 && base.a < flags.y) {
         discard;
@@ -693,6 +696,8 @@ gpu::TextureHandle Renderer::uploadImage(const assets::Image &image, bool mipmap
     d.wrapS = image.clampS ? gpu::Wrap::CLAMP : gpu::Wrap::REPEAT;
     d.wrapT = image.clampT ? gpu::Wrap::CLAMP : gpu::Wrap::REPEAT;
     d.anisotropy = options_.anisotropy;
+    d.magFilter = image.nearestMag ? gpu::Filter::NEAREST : gpu::Filter::LINEAR;
+    d.minFilter = image.nearestMin ? gpu::Filter::NEAREST : gpu::Filter::LINEAR;
     std::vector<uint8_t> rgba;
     const void *pixels = image.pixels.data();
     switch (image.channels) {
@@ -804,6 +809,7 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.effect[2] = p.fadeStart;
     b.effect[3] = p.fadeEnd;
     b.effect2[0] = p.alpha == assets::AlphaMode::MULTIPLY ? 1.0f : 0.0f;
+    b.effect2[1] = p.textureBlend ? 1.0f : 0.0f;
     m->uniforms = device_.createBuffer(gpu::BufferUsage::UNIFORM, &b, sizeof b, false);
     return m;
 }
