@@ -1,7 +1,9 @@
-// pfb_loader.cpp - the binary files of IRIS Performer (.pfb) versions 1 and 2 (scrambled coordinates), Z-up; port of src/mekton/pfb.c.
+// pfb_loader.cpp - the binary files of IRIS Performer (.pfb): versions 1 and 2 (scrambled coordinates), port of src/mekton/pfb.c,
+// and version 18 (Performer 2.x: a texture of 228 bytes, a gset of 40 words; its textures in .pfi); Z-up.
 // After the header, chunks of records referencing each other by their position in the chunks of their type; node 0 is the root.
 #include "r4/assets/model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -330,7 +332,9 @@ void readList(Reader &r, int type, PList &l, int version) {
     }
 }
 
-void readGSet(Reader &r, PGSet &g) {
+// words: the size of a record in the chunk (33 in the versions 1 and 2, 40 in the version 18); the words after the 33 are skipped
+void readGSet(Reader &r, PGSet &g, int words) {
+    const unsigned char *start = r.p;
     g.prim = r.i32();
     g.nprims = r.i32();
     g.lengths = r.i32();
@@ -354,6 +358,10 @@ void readGSet(Reader &r, PGSet &g) {
         r.f32();
     }
     r.i32();
+    if (words > 33) {
+        r.p = start;
+        r.skip(4L * words);
+    }
 }
 
 void readNode(Reader &r, PNode &nd) {
@@ -560,11 +568,13 @@ bool parse(const std::vector<unsigned char> &buf, File &f) {
             for (int i = 0; i < count && !r.error; i++) {
                 std::string name = r.name();
                 const unsigned char *body = r.p;
-                r.skip(224);
+                // 224 bytes in the versions 1 and 2, 228 after: the counts of the images and of the levels stay in place
+                const long size = f.version > 2 ? 228 : 224;
+                r.skip(size);
                 if (r.error) {
                     break;
                 }
-                Reader b{body + 0xd0, body + 224};
+                Reader b{body + 0xd0, body + size};
                 int nimages = b.i32();
                 b.i32();
                 int nlevels = b.i32();
@@ -598,7 +608,7 @@ bool parse(const std::vector<unsigned char> &buf, File &f) {
         case CHUNK_GSETS:
             for (int i = 0; i < count && !r.error; i++) {
                 PGSet g;
-                readGSet(r, g);
+                readGSet(r, g, count > 0 ? std::max(33, bytes / 4 / count) : 33);
                 f.gset.push_back(g);
             }
             break;

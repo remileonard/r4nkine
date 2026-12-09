@@ -26,7 +26,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | libgobj | `.d` | the flight simulator (state bits, transforms, lit and colored sections) |
   | YAODL | `.ydl`, `.defs` | powerflip and flip (polygons, NURBS, textures, sphere maps) |
   | flip objects | `.bin` | flip |
-  | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates) |
+  | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates), version 18 (Performer 2.x, its textures in `.pfi`) |
   | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures) |
   | OpenFlight | `.flt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr` |
   | line drawings | `.gset` | the head-up display of Mekton |
@@ -34,7 +34,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | the others | `.fbx`, `.dae`, `.3ds`, `.lwo`, `.ply`, `.stl`, `.x`, `.blend`, `.ac`, `.md2`... | every format of [Assimp](https://github.com/assimp/assimp) that R4nkine does not read itself (`assimp` feature) |
 
   The image formats are **SGI** (`.rgb`, `.rgba`, `.bw`, `.int`, `.inta`; RLE
-  or verbatim, 8 or 16 bits), **PPM/PGM**, the scrambled **5551E**
+  or verbatim, 8 or 16 bits), **PPM/PGM**, the Performer images **.pfi**, the scrambled **5551E**
   images of perfly.face, and **PNG, JPEG, BMP, TGA, GIF** (stb_image). Textures and external references are searched next
   to the model and in the search paths (`addSearchPath`, `-F` in r4fly).
   `r4/assets/upscale.h` enlarges the small textures of the old games once, at

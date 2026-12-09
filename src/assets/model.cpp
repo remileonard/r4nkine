@@ -479,6 +479,39 @@ static bool load5551E(const std::vector<uint8_t> &in, Image &img, std::string *e
     return true;
 }
 
+// Performer fast images (.pfi), the textures of the .pfb of Performer 2.x: a header of words (big-endian): the magic 0xdb0fdb00, a
+// version, the size of the header, the size of the data, then the width, the height, the depth and the components; the texels
+// interleaved, one byte for each component, the rows from the bottom; the levels of a mipmap (when there are) follow the first.
+static bool loadPFI(const std::vector<uint8_t> &d, Image &img, std::string *error) {
+    auto fail = [&](const char *why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (d.size() < 32 || be32(&d[0]) != 0xdb0fdb00u) {
+        return fail("not a Performer image");
+    }
+    const uint32_t header = be32(&d[8]);
+    const uint32_t bytes = be32(&d[12]);
+    const uint32_t w = be32(&d[16]);
+    const uint32_t h = be32(&d[20]);
+    const uint32_t depth = be32(&d[24]);
+    const uint32_t comps = be32(&d[28]);
+    if (w == 0 || h == 0 || w > 16384 || h > 16384 || depth != 1 || comps < 1 || comps > 4) {
+        return fail("unsupported Performer image");
+    }
+    const size_t need = (size_t)w * h * comps;
+    if (header < 32 || bytes < need || header + need > d.size()) {
+        return fail("truncated Performer image");
+    }
+    img.width = (int)w;
+    img.height = (int)h;
+    img.channels = (int)comps;
+    img.pixels.assign(d.begin() + header, d.begin() + header + need);
+    return true;
+}
+
 bool decodeImageStb(const uint8_t *data, size_t size, Image &img, std::string *error);
 
 bool decodeImage(const uint8_t *data, size_t size, Image &img, std::string *error) {
@@ -490,6 +523,8 @@ bool decodeImage(const uint8_t *data, size_t size, Image &img, std::string *erro
         ok = loadPNM(d, img, error);
     } else if (size >= 3 && std::memcmp(data, "SEn", 3) == 0) {
         ok = load5551E(d, img, error);
+    } else if (size >= 4 && be32(data) == 0xdb0fdb00u) {
+        ok = loadPFI(d, img, error);
     } else {
         ok = decodeImageStb(data, size, img, error);
     }

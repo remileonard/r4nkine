@@ -61,6 +61,11 @@ public:
     void place(Vec3 eye, float heading, float pitch);
     // back to the view of frame() or place()
     void home();
+    // the eye at a point, the line of sight kept (a path of the eye: render::CameraPath)
+    void setEye(Vec3 eye) {
+        eye_ = eye;
+        seekT_ = 1;
+    }
     // INSPECT: the point the view turns about, and its distance; the line of sight is kept
     void setTarget(Vec3 target);
     void setDistance(float distance);

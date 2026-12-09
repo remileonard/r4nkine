@@ -53,6 +53,7 @@ add_library(r4nkine
     src/scene/isect.cpp
     src/render/renderer.cpp
     src/render/viewer.cpp
+    src/render/camera_path.cpp
     src/ui/ui.cpp
     src/ui/font_data.cpp
     src/ui/controls.cpp

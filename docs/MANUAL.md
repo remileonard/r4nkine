@@ -686,7 +686,7 @@ R4nkine has loaders for these formats:
 | libgobj, from the SGI flight simulator | `.d` | `loadGObj` |
 | YAODL, from powerflip and flip | `.ydl`, `.defs` | `loadYAODL` |
 | flip objects | `.bin` | `loadFlipBin` |
-| IRIS Performer, versions 1 and 2 | `.pfb` | `loadPFB` |
+| IRIS Performer, versions 1, 2 and 18 | `.pfb` | `loadPFB` |
 | Designer's Workbench | `.dwb` | `loadDWB` |
 | OpenFlight, versions 11, 12 and 14.2 | `.flt` | `loadFLT` |
 | Line drawings | `.gset` | `loadGSet` |
@@ -743,7 +743,7 @@ if (r4::assets::loadImage("wall.png", image, &error)) {
 }
 ```
 
-The library reads these image formats: SGI, PPM, PGM, PNG, JPEG, BMP, TGA and GIF. It also reads the scrambled 5551E images of perfly.
+The library reads these image formats: SGI, PPM, PGM, PNG, JPEG, BMP, TGA and GIF. It also reads the scrambled 5551E images of perfly, and the Performer images `.pfi` (the textures of the `.pfb` files of Performer 2.x: RGB or RGBA, one byte for each component, the rows from the bottom).
 
 ### 7.5 Search paths
 
@@ -1337,7 +1337,20 @@ session->setOrigin(viewer.trackingOrigin());
 
 `aiming()` and `aim()` give the ray of the teleport, so that the program can show it.
 
-### 13.5 The orbit camera
+### 13.5 Paths of the eye
+
+The class `r4::render::CameraPath` (`r4/render/camera_path.h`) reads the paths of perfly (`.path`, for example `perfly -A town.flt,tour.path,Tour`). A path is a text file with one command on each line:
+
+| Command | Function |
+| --- | --- |
+| `speed V A` | The speed V in units a second, reached with the acceleration A |
+| `line x0 y0 z0 x1 y1 z1` | A straight line |
+| `fillet R` | An arc of radius R between the line before and the line after |
+| `close` | The path loops: the end goes back to the start |
+
+`sample(s, point, direction)` gives the point and the direction at a distance along the path. `advance(s, v, dt)` moves the distance and the speed by a time step. A program puts the eye on the point with `Viewer::setEye`, and turns it to the direction with `Viewer::setAngles`.
+
+### 13.6 The orbit camera
 
 The class `r4::render::Orbit` turns a camera around a point. The user moves the view with the mouse. The orbit uses the same method as the trackball of perfly.
 
@@ -1408,6 +1421,7 @@ The view is the standard viewer (section 13). It starts in `INSPECT`. The panel 
 | `s` (`INSPECT`) | Shows or hides the statistics |
 | W A S D, Space, C, arrows (`WALK`, `FLY`) | Move, go up and down, turn. Shift runs. |
 | `r`, `h` | Resets the view |
+| `t` | Flies the tour (a `.path` file) or stops it |
 | `v` | Starts or stops virtual reality |
 | Escape | Quits |
 
@@ -1433,6 +1447,7 @@ These options are available:
 | `-snap file` | Saves one frame to a file |
 | `-core` | Asks for a core OpenGL context |
 | `-vr` | Starts in virtual reality, when R4nkine is built with it |
+| `file.path` | A path of the eye of perfly over the file before it on the command line (`r4fly town.pfb tour.path`). The key `t` or the panel **Camera** flies the tour. |
 
 ### 15.4 Panels
 

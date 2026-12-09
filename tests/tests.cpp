@@ -6,6 +6,7 @@
 #include "r4/math.h"
 #include "r4/raster/raster.h"
 #include "r4/render/renderer.h"
+#include "r4/render/camera_path.h"
 #include "r4/render/viewer.h"
 #include "r4/scene/isect.h"
 #include "r4/scene/node.h"
@@ -882,6 +883,66 @@ static void testViewer() {
     CHECK(near(v.eye(), {10, 10, v.eyeHeight}, 1e-3f));
 }
 
+static void testCameraPath() {
+    render::CameraPath p;
+    std::string err;
+    CHECK(!p.parse("line 0 0 0 1 1\n", &err) && err.find("line 1") != std::string::npos);
+    CHECK(!p.parse("fly 1 2 3\n", &err) && err.find("unknown") != std::string::npos);
+    // a square of 100 with fillets of 20, closed, as tour.path of perfly
+    const char *square = "# a square\nspeed 10 100\nline 0 0 5 100 0 5\nfillet 20\nline 100 0 5 100 100 5\nfillet 20\n"
+                         "line 100 100 5 0 100 5\nfillet 20\nline 0 100 5 0 0 5\nfillet 20\nclose\n";
+    CHECK(p.parse(square, &err) && p.closed() && near(p.speed, 10) && near(p.acceleration, 100));
+    // 4 sides of 100 - 2 * 20, 4 quarter circles of radius 20
+    const float expect = 4 * 60 + 4 * (kPi * 0.5f * 20);
+    CHECK(std::fabs(p.length() - expect) < 0.05f);
+    Vec3 pt;
+    Vec3 dir;
+    p.sample(30, pt, dir);
+    CHECK(near(pt, {50, 0, 5}, 1e-3f) && near(dir, {1, 0, 0}, 1e-3f));
+    // the middle of the first arc: 20 from the corner along the bisector, minus the radius
+    p.sample(80 + kPi * 0.25f * 20 - 20, pt, dir);
+    const float k = 20 - 20 / std::sqrt(2.0f);
+    CHECK(near(pt, {100 - k, k, 5}, 0.05f) && near(dir, normalize(Vec3{1, 1, 0}), 0.02f));
+    // closed: the distance wraps
+    p.sample(p.length() + 30, pt, dir);
+    CHECK(near(pt, {50, 0, 5}, 1e-3f));
+    // the speed grows with the acceleration, then the distance wraps
+    float s = 0;
+    float v = 0;
+    p.advance(s, v, 0.05f);
+    CHECK(near(v, 5) && near(s, 0.25f));
+    for (int i = 0; i < 100; i++) {
+        p.advance(s, v, 0.5f);
+    }
+    CHECK(near(v, 10) && s >= 0 && s < p.length());
+    // open: no fillet at the ends, s stops at the end
+    CHECK(p.parse("line 0 0 0 10 0 0\nfillet 5\nline 10 0 0 10 10 0\n", &err) && !p.closed());
+    p.sample(1e6f, pt, dir);
+    CHECK(near(pt, {10, 10, 0}, 1e-3f) && near(dir, {0, 1, 0}, 1e-3f));
+}
+
+static void testPfi() {
+    // a Performer image of 2 x 2, RGB: the header of 13 words, the rows from the bottom
+    std::vector<uint8_t> d;
+    auto word = [&](uint32_t v) {
+        for (int k = 3; k >= 0; k--) {
+            d.push_back((uint8_t)(v >> (8 * k)));
+        }
+    };
+    for (uint32_t v : {0xdb0fdb00u, 0u, 52u, 12u, 2u, 2u, 1u, 3u, 1u, 0u, 0u, 1u, 0u}) {
+        word(v);
+    }
+    for (int i = 0; i < 12; i++) {
+        d.push_back((uint8_t)(i * 10));
+    }
+    assets::Image img;
+    std::string err;
+    CHECK(assets::decodeImage(d.data(), d.size(), img, &err) && img.width == 2 && img.height == 2 && img.channels == 3);
+    CHECK(img.pixels.size() == 12 && img.pixels[0] == 0 && img.pixels[3] == 30 && img.pixels[11] == 110);
+    d.resize(60);
+    CHECK(!assets::decodeImage(d.data(), d.size(), img, &err));
+}
+
 int main(int argc, char **argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/data";
     testMath();
@@ -892,6 +953,8 @@ int main(int argc, char **argv) {
     testScene();
     testIsect();
     testViewer();
+    testCameraPath();
+    testPfi();
     testLoaders(dir);
     testLegacyFormats(dir);
     testStep2(dir);

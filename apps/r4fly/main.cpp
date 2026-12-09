@@ -15,13 +15,14 @@
 //     -state MASK      the state of the models (their default otherwise)
 //     -F dir:dir...    the folders where the textures and references are searched
 //     -vr              the views in a headset, with OpenXR (Windows)
+//     file.path        a path of the eye of perfly over the file before it (speed, line, fillet, close): t flies the tour
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
 //     -hrtf            with -sound: the HRTF of OpenAL Soft, for headphones
 //
 // The files are loaded side by side under one root. The view: the standard viewer (r4/render/viewer.h), INSPECT, WALK or FLY.
 // Mouse and trackpad: left drag turns, Shift + left drag or the right button pans, Ctrl + left drag, the wheel or two fingers
 // dolly, a double click goes to the point, a click selects the node under the pointer (ISECT), in the empty space deselects.
-// Keys: F1 the GUI, m the next mode (Inspect, Walk, Fly), r or h reset, v the headset on or off, Esc quit; in INSPECT: w wireframe,
+// Keys: F1 the GUI, m the next mode (Inspect, Walk, Fly), r or h reset, t the tour, v the headset on or off, Esc quit; in INSPECT: w wireframe,
 // s statistics; in WALK and FLY: W A S D (Z Q S D on AZERTY) move, Space and C up and down, Shift runs, the arrows turn.
 // In the headset (r4/xr/xr_viewer.h): the left stick moves, the right stick turns by steps, the right trigger teleports,
 // the grips hold the models (INSPECT, FLY), X the next mode, B or Y reset.
@@ -347,7 +348,13 @@ int main(int argc, char **argv) {
     app.models->setName("root");
     app.top->addChild(app.models);
     float x = 0;
+    // a .path goes over the file before it, or over the first one
+    std::vector<std::pair<std::string, int>> pathFiles;
     for (const std::string &f : files) {
+        if (f.size() > 5 && f.compare(f.size() - 5, 5, ".path") == 0) {
+            pathFiles.push_back({f, (int)app.files.size() - 1});
+            continue;
+        }
         auto model = assets::loadModel(f, &error);
         if (!model) {
             std::fprintf(stderr, "r4fly: %s\n", error.c_str());
@@ -388,8 +395,48 @@ int main(int argc, char **argv) {
         }
         place->addChild(node);
         app.models->addChild(place);
+        lf.place = place;
         x += 2.2f;
         app.files.push_back(std::move(lf));
+    }
+
+    for (const auto &pf : pathFiles) {
+        Tour t;
+        t.name = pf.first.substr(pf.first.find_last_of("/\\") + 1);
+        if (app.files.empty() || !t.path.load(pf.first, &error) || t.path.empty()) {
+            const std::string why = app.files.empty() ? "no model for the path" : error;
+            std::fprintf(stderr, "r4fly: %s\n", why.c_str());
+            app.errors.push_back(t.name + ": " + why);
+            continue;
+        }
+        t.place = app.files[pf.second < 0 ? 0 : pf.second].place;
+        // the path drawn over its file: a line, not hit by the clicks
+        assets::Mesh m;
+        m.name = t.name;
+        m.primitive = assets::Primitive::LINES;
+        const auto &pts = t.path.points();
+        const size_t segs = t.path.closed() ? pts.size() : pts.size() - 1;
+        for (size_t i = 0; i < segs; i++) {
+            for (Vec3 p : {pts[i], pts[(i + 1) % pts.size()]}) {
+                assets::Vertex v;
+                v.position = p;
+                v.color = 0xff30d0ffu;
+                m.indices.push_back((uint32_t)m.vertices.size());
+                m.vertices.push_back(v);
+            }
+        }
+        m.computeBounds();
+        assets::Material mat;
+        mat.name = "path";
+        mat.shading = assets::Shading::UNLIT;
+        mat.vertexColors = true;
+        t.line = scene::make<scene::Geode>();
+        t.line->setName(t.name);
+        t.line->addDrawable({renderer.uploadMesh(m), renderer.createMaterial(mat)});
+        t.line->setIsectMask(0);
+        t.place->addChild(t.line);
+        std::printf("r4fly: %s: a tour of %.0f units, %s, at %.0f units a second\n", t.name.c_str(), t.path.length(), t.path.closed() ? "closed" : "open", t.path.speed);
+        app.tours.push_back(std::move(t));
     }
 
     app.boundsMarker = makeBoundsMarker(renderer);
@@ -519,7 +566,11 @@ int main(int argc, char **argv) {
                     }
                     break;
                 case SDLK_r:
+                    app.playTour(false);
                     app.resetView();
+                    break;
+                case SDLK_t:
+                    app.playTour(!app.touring);
                     break;
                 case SDLK_s:
                     if (app.viewer.mode() == render::Viewer::Mode::INSPECT) {
@@ -583,6 +634,21 @@ int main(int argc, char **argv) {
             app.viewInput.setViewport((int)(view.x * uiScale), (int)(view.y * uiScale), (int)(view.w * uiScale), (int)(view.h * uiScale));
             app.viewInput.keys = app.viewer.mode() != render::Viewer::Mode::INSPECT;
             app.viewInput.update(app.viewer, dt);
+            // the tour: the eye along the path of its file, looking ahead
+            if (app.touring) {
+                const Tour &t = app.tours[app.tour];
+                t.path.advance(app.tourDistance, app.tourSpeed, dt, app.tourScale);
+                Vec3 p;
+                Vec3 d;
+                t.path.sample(app.tourDistance, p, d);
+                const Mat4 world = t.place->matrix();
+                const Vec3 wd = normalize(transformVector(world, d));
+                app.viewer.setEye(transformPoint(world, p));
+                app.viewer.setAngles(axes::headingOf(wd), axes::pitchOf(wd), 0);
+            }
+            for (const Tour &t : app.tours) {
+                t.line->setMask(app.showPaths ? ~0u : 0u);
+            }
             app.viewer.apply(app.camera, h > 0 ? (float)vw / h : 1);
             // a click selects the node under the pointer, in the empty space deselects
             float cx;
@@ -725,6 +791,7 @@ int main(int argc, char **argv) {
     for (auto &hand : hands) {
         hand.reset();
     }
+    aimLine.reset();
 #endif
 #ifdef R4FLY_AUDIO
     if (soundNode) {
@@ -736,6 +803,7 @@ int main(int argc, char **argv) {
     app.ui.reset();
     app.selected = nullptr;
     app.boundsMarker.reset();
+    app.tours.clear();
     app.files.clear();
     app.models.reset();
     app.top.reset();

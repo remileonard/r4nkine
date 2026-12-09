@@ -3,6 +3,7 @@
 
 #include "r4/assets/model.h"
 #include "r4/gpu/device.h"
+#include "r4/render/camera_path.h"
 #include "r4/render/postprocess.h"
 #include "r4/render/renderer.h"
 #include "r4/render/viewer.h"
@@ -27,9 +28,18 @@ struct LoadedFile {
     std::string path;
     std::shared_ptr<assets::Model> model;
     scene::NodePtr node;
+    scene::NodePtr place; // its parent: the file scaled to a radius of 1, beside the others
     size_t triangles = 0;
     size_t lines = 0;
     size_t points = 0;
+};
+
+// a path of the eye (.path of perfly) over a file: the tour flies along it
+struct Tour {
+    std::string name;
+    render::CameraPath path; // in the space of the file
+    scene::NodePtr place;    // the file in the world
+    std::shared_ptr<scene::Geode> line;
 };
 
 struct App {
@@ -44,6 +54,21 @@ struct App {
     float viewH = 30;
     float viewP = 25;
     float viewZ = 1;
+    // the tours (t plays or stops the selected one)
+    std::vector<Tour> tours;
+    int tour = 0;
+    bool touring = false;
+    float tourDistance = 0;
+    float tourSpeed = 0;
+    float tourScale = 1; // multiplies the speed of the path
+    bool showPaths = true;
+    void playTour(bool on) {
+        touring = on && tour >= 0 && tour < (int)tours.size();
+        if (touring) {
+            viewer.setMode(render::Viewer::Mode::FLY);
+            tourSpeed = 0;
+        }
+    }
     // a meter of the first file (its units taken as meters) in the world, where each file has a radius of 1: the eye height, the
     // speed and the body of WALK and FLY, and the scale of VR, in true meters
     float meter = 1;

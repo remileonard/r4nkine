@@ -188,6 +188,24 @@ void settingsPanel(App &app, ui::Context &g, float height) {
             v.setTarget(v.scene().center);
         }
         g.columns(1);
+        if (!app.tours.empty()) {
+            std::vector<std::string> names;
+            for (const Tour &t : app.tours) {
+                names.push_back(t.name);
+            }
+            if (g.menu("Tour", app.tour, names)) {
+                app.tourDistance = 0;
+            }
+            g.columns(2);
+            if (g.button(app.touring ? "Stop the Tour (T)" : "Fly the Tour (T)")) {
+                app.playTour(!app.touring);
+            }
+            g.toggle("Show the Paths", app.showPaths);
+            g.columns(1);
+            g.slider("Tour Speed", app.tourScale, 0.1f, 10, "x %.2f", true);
+            const Tour &t = app.tours[app.tour];
+            g.message(fmt("%.0f / %.0f, %.0f a second", app.tourDistance, t.path.length(), app.tourSpeed).c_str());
+        }
     }
     if (g.section("Lighting", app.openLight)) {
         g.columns(2);
