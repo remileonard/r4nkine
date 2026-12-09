@@ -16,6 +16,8 @@
 //     -F dir:dir...    the folders where the textures and references are searched
 //     -vr              the views in a headset, with OpenXR (Windows)
 //     file.path        a path of the eye of perfly over the file before it (speed, line, fillet, close): t flies the tour
+// The routes of an OpenFlight file of the SGI demos (*PF comments) are tours (HOST_RT) or traffic (a model on its route); its saved
+// views (the eyepoints) are in the Camera panel.
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
 //     -hrtf            with -sound: the HRTF of OpenAL Soft, for headphones
 //
@@ -78,7 +80,7 @@ constexpr int kCoreMinor = 3;
 
 void usage() {
     std::fprintf(stderr, "usage: r4fly [-size WxH] [-wire] [-shadows] [-core] [-scale S] [-post LIST] [-nogui] [-frames N] [-snap file.ppm] [-stats] [-view H,P,Z] "
-                         "[-state MASK] [-F dirs] [-vr] [-sound file.wav] [-hrtf] file ...\n");
+                         "[-state MASK] [-F dirs] [-tour NAME] [-board] [-saved N] [-vr] [-sound file.wav] [-hrtf] file ...\n");
     std::exit(1);
 }
 
@@ -143,6 +145,95 @@ Mat4 segmentMatrix(Vec3 a, Vec3 b) {
     m[2] = Vec4(cross(x, d), 0);
     m[3] = Vec4(a, 1);
     return m;
+}
+
+// a path drawn over its file: a line, not hit by the clicks
+std::shared_ptr<scene::Geode> makePathLine(render::Renderer &renderer, const render::CameraPath &path, const std::string &name, uint32_t color) {
+    assets::Mesh m;
+    m.name = name;
+    m.primitive = assets::Primitive::LINES;
+    const auto &pts = path.points();
+    const size_t segs = path.closed() ? pts.size() : pts.size() - 1;
+    for (size_t i = 0; i < segs; i++) {
+        for (Vec3 p : {pts[i], pts[(i + 1) % pts.size()]}) {
+            assets::Vertex v;
+            v.position = p;
+            v.color = color;
+            m.indices.push_back((uint32_t)m.vertices.size());
+            m.vertices.push_back(v);
+        }
+    }
+    m.computeBounds();
+    assets::Material mat;
+    mat.name = "path";
+    mat.shading = assets::Shading::UNLIT;
+    mat.vertexColors = true;
+    auto g = scene::make<scene::Geode>();
+    g->setName(name);
+    g->addDrawable({renderer.uploadMesh(m), renderer.createMaterial(mat)});
+    g->setIsectMask(0);
+    return g;
+}
+
+// a model on its path at s: on the point, turned to the direction (Y forward, Z up), with the roll of the route
+Mat4 poseOn(const render::CameraPath &path, float s) {
+    const render::CameraPath::Sample a = path.at(s);
+    return translate(a.point) * rotate(radians(axes::headingOf(a.direction)), axes::kUp) * rotate(radians(axes::pitchOf(a.direction)), axes::kRight) * rotate(radians(a.roll), axes::kForward);
+}
+
+// the traffic moves; the selected tour moves and carries the eye: on board (with the pitch and the roll of the route) or behind
+// its model; the models of the other tours wait where their tour is
+void updateTours(App &app, float dt) {
+    for (Tour &t : app.traffic) {
+        if (app.moveTraffic) {
+            t.path.advance(t.distance, t.speed, dt, app.tourScale);
+        }
+        t.vehicle->setMatrix(poseOn(t.path, t.distance) * t.vehicleRest);
+    }
+    for (size_t i = 0; i < app.tours.size(); i++) {
+        Tour &t = app.tours[i];
+        const bool active = app.touring && (int)i == app.tour;
+        if (active) {
+            t.path.advance(t.distance, t.speed, dt, app.tourScale);
+            // an open route: at its end, or stopped there, it starts again 2 s later
+            if (!t.path.closed() && (t.distance >= t.path.length() - 1e-3f || t.speed < 1e-3f)) {
+                t.stopped += dt;
+                if (t.stopped > 2) {
+                    t.distance = 0;
+                    t.stopped = 0;
+                }
+            } else {
+                t.stopped = 0;
+            }
+        }
+        if (t.vehicle) {
+            t.vehicle->setMatrix(poseOn(t.path, t.distance) * t.vehicleRest);
+            // on board, the model is not seen from the inside
+            t.vehicle->setMask(active && !app.chase ? 0 : 0xffffffffu);
+        }
+        if (!active) {
+            continue;
+        }
+        const Mat4 world = t.toWorld();
+        const render::CameraPath::Sample a = t.path.at(t.distance);
+        const Vec3 p = transformPoint(world, a.point);
+        const Vec3 d = normalize(transformVector(world, a.direction));
+        if (t.vehicle && app.chase) {
+            // behind and above the model, looking at it
+            const float r = std::max(t.vehicle->bounds().radius * maxScale(world), 1e-6f);
+            const Vec3 eye = p - d * (r * 2.2f) + axes::kUp * (r * 0.5f);
+            const Vec3 look = normalize(p + axes::kUp * (r * 0.15f) - eye);
+            app.viewer.setEye(eye);
+            app.viewer.setAngles(axes::headingOf(look), axes::pitchOf(look), 0);
+        } else {
+            app.viewer.setEye(p);
+            if (t.path.hasWaypoints()) {
+                app.viewer.setAngles(axes::headingOf(d), a.pitch, a.roll);
+            } else {
+                app.viewer.setAngles(axes::headingOf(d), axes::pitchOf(d), 0);
+            }
+        }
+    }
 }
 
 // the ray of the teleport: a line from (0, 0, 0) to (0, 1, 0)
@@ -229,6 +320,8 @@ int main(int argc, char **argv) {
 #endif
     const char *snap = nullptr;
     long state = -1;
+    std::string tourName; // the tour to fly at the start
+    int savedView = 0;    // the saved view to show at the start, from 1
     bool vr = false;
     std::string soundFile;
     bool hrtf = false;
@@ -259,6 +352,12 @@ int main(int argc, char **argv) {
             if (std::sscanf(argv[++i], "%f,%f,%f", &app.viewH, &app.viewP, &app.viewZ) < 2) {
                 usage();
             }
+        } else if (a == "-tour" && i + 1 < argc) {
+            tourName = argv[++i];
+        } else if (a == "-board") {
+            app.chase = false;
+        } else if (a == "-saved" && i + 1 < argc) {
+            savedView = std::atoi(argv[++i]);
         } else if (a == "-state" && i + 1 < argc) {
             state = std::strtol(argv[++i], nullptr, 0);
         } else if (a == "-F" && i + 1 < argc) {
@@ -361,7 +460,8 @@ int main(int argc, char **argv) {
             app.errors.push_back(f.substr(f.find_last_of("/\\") + 1) + ": " + error);
             continue;
         }
-        scene::NodePtr node = renderer.upload(*model);
+        std::vector<scene::NodePtr> nodes;
+        scene::NodePtr node = renderer.upload(*model, &nodes);
         if (state >= 0) {
             node->setStateFilter((uint32_t)state);
         }
@@ -396,6 +496,45 @@ int main(int argc, char **argv) {
         place->addChild(node);
         app.models->addChild(place);
         lf.place = place;
+        // the routes of the SGI demos: the tours of the eye (HOST_RT), the traffic (a model on a route of its own)
+        for (const assets::Route &r : model->routes) {
+            if (r.points.size() < 2 || (!r.host && r.vehicle < 0)) {
+                continue;
+            }
+            Tour t;
+            t.name = r.name.empty() ? "route" : r.name;
+            std::vector<render::CameraPath::Waypoint> wp;
+            for (const assets::RoutePoint &p : r.points) {
+                wp.push_back({p.position, p.speed, p.pitch, p.roll});
+            }
+            t.path.setWaypoints(wp, r.closed);
+            t.place = place;
+            t.toPlace = r.toModel;
+            t.start = r.start;
+            if (r.vehicle >= 0 && r.vehicle < (int)nodes.size()) {
+                t.vehicle = nodes[r.vehicle];
+                t.vehicleRest = t.vehicle->matrix();
+            }
+            t.traffic = !r.host;
+            t.line = makePathLine(renderer, t.path, t.name, t.traffic ? 0xff3080ffu : 0xff30d0ffu);
+            t.line->setMatrix(t.toPlace);
+            place->addChild(t.line);
+            std::printf("r4fly: %s: %s of %.0f units, %zu points, %s%s%s\n", f.c_str(), t.name.c_str(), t.path.length(), r.points.size(), t.traffic ? "traffic" : "a tour", t.vehicle ? " with a model" : "", t.start ? ", the start" : "");
+            if (t.start && !t.traffic) {
+                app.tour = (int)app.tours.size();
+            }
+            (t.traffic ? app.traffic : app.tours).push_back(std::move(t));
+        }
+        // the views saved in the file
+        const Mat4 toWorld = place->matrix() * node->matrix();
+        for (const assets::View &v : model->views) {
+            SavedView sv;
+            sv.name = files.size() > 1 ? f.substr(f.find_last_of("/\\") + 1) + ": " + v.name : v.name;
+            sv.eye = transformPoint(toWorld, v.eye);
+            sv.heading = v.heading;
+            sv.pitch = v.pitch;
+            app.views.push_back(sv);
+        }
         x += 2.2f;
         app.files.push_back(std::move(lf));
     }
@@ -410,30 +549,7 @@ int main(int argc, char **argv) {
             continue;
         }
         t.place = app.files[pf.second < 0 ? 0 : pf.second].place;
-        // the path drawn over its file: a line, not hit by the clicks
-        assets::Mesh m;
-        m.name = t.name;
-        m.primitive = assets::Primitive::LINES;
-        const auto &pts = t.path.points();
-        const size_t segs = t.path.closed() ? pts.size() : pts.size() - 1;
-        for (size_t i = 0; i < segs; i++) {
-            for (Vec3 p : {pts[i], pts[(i + 1) % pts.size()]}) {
-                assets::Vertex v;
-                v.position = p;
-                v.color = 0xff30d0ffu;
-                m.indices.push_back((uint32_t)m.vertices.size());
-                m.vertices.push_back(v);
-            }
-        }
-        m.computeBounds();
-        assets::Material mat;
-        mat.name = "path";
-        mat.shading = assets::Shading::UNLIT;
-        mat.vertexColors = true;
-        t.line = scene::make<scene::Geode>();
-        t.line->setName(t.name);
-        t.line->addDrawable({renderer.uploadMesh(m), renderer.createMaterial(mat)});
-        t.line->setIsectMask(0);
+        t.line = makePathLine(renderer, t.path, t.name, 0xff30d0ffu);
         t.place->addChild(t.line);
         std::printf("r4fly: %s: a tour of %.0f units, %s, at %.0f units a second\n", t.name.c_str(), t.path.length(), t.path.closed() ? "closed" : "open", t.path.speed);
         app.tours.push_back(std::move(t));
@@ -477,6 +593,15 @@ int main(int argc, char **argv) {
 #endif
 
     app.resetView();
+    for (size_t i = 0; i < app.tours.size(); ++i) {
+        if (app.tours[i].name == tourName) {
+            app.tour = (int)i;
+            app.playTour(true);
+        }
+    }
+    if (savedView > 0 && savedView <= (int)app.views.size()) {
+        app.showView(app.views[savedView - 1]);
+    }
     app.viewInput.modeKey = SDL_SCANCODE_M; // v: the headset
     app.ui = std::make_unique<ui::Context>(*app.device);
 
@@ -634,20 +759,12 @@ int main(int argc, char **argv) {
             app.viewInput.setViewport((int)(view.x * uiScale), (int)(view.y * uiScale), (int)(view.w * uiScale), (int)(view.h * uiScale));
             app.viewInput.keys = app.viewer.mode() != render::Viewer::Mode::INSPECT;
             app.viewInput.update(app.viewer, dt);
-            // the tour: the eye along the path of its file, looking ahead
-            if (app.touring) {
-                const Tour &t = app.tours[app.tour];
-                t.path.advance(app.tourDistance, app.tourSpeed, dt, app.tourScale);
-                Vec3 p;
-                Vec3 d;
-                t.path.sample(app.tourDistance, p, d);
-                const Mat4 world = t.place->matrix();
-                const Vec3 wd = normalize(transformVector(world, d));
-                app.viewer.setEye(transformPoint(world, p));
-                app.viewer.setAngles(axes::headingOf(wd), axes::pitchOf(wd), 0);
-            }
-            for (const Tour &t : app.tours) {
-                t.line->setMask(app.showPaths ? ~0u : 0u);
+            // the tours and the traffic
+            updateTours(app, dt);
+            for (const std::vector<Tour> *list : {&app.tours, &app.traffic}) {
+                for (const Tour &t : *list) {
+                    t.line->setMask(app.showPaths ? ~0u : 0u);
+                }
             }
             app.viewer.apply(app.camera, h > 0 ? (float)vw / h : 1);
             // a click selects the node under the pointer, in the empty space deselects
@@ -804,6 +921,7 @@ int main(int argc, char **argv) {
     app.selected = nullptr;
     app.boundsMarker.reset();
     app.tours.clear();
+    app.traffic.clear();
     app.files.clear();
     app.models.reset();
     app.top.reset();

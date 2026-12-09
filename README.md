@@ -28,7 +28,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | flip objects | `.bin` | flip |
   | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates), version 18 (Performer 2.x, its textures in `.pfi`) |
   | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures) |
-  | OpenFlight | `.flt`, `.cflt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr`; `.cflt`, the compressed OpenFlight of the SGI demos (the file names compressed by their beginning) |
+  | OpenFlight | `.flt`, `.cflt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr`; `.cflt`, the compressed OpenFlight of the SGI demos (the file names compressed by their beginning); the `*PF` routes (vehicles and paths of the eye) and the saved views |
   | line drawings | `.gset` | the head-up display of Mekton |
   | glTF 2.0 | `.gltf`, `.glb` | today's assets (cgltf) |
   | the others | `.fbx`, `.dae`, `.3ds`, `.lwo`, `.ply`, `.stl`, `.x`, `.blend`, `.ac`, `.md2`... | every format of [Assimp](https://github.com/assimp/assimp) that R4nkine does not read itself (`assimp` feature) |
@@ -89,7 +89,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
     node under the pointer; over a panel, the wheel scrolls it; in the
     headset: the sticks, the teleport and the grab of the models;
   - **left panel**: the camera (the mode, field of view, yaw, pitch and
-    roll, distance or speed and eye height, clip planes, front/side/top views), the lighting (headlight or a sun,
+    roll, distance or speed and eye height, clip planes, front/side/top views, the tours: a `.path` or the routes of an OpenFlight file, the eye behind the vehicle or on board, the traffic, the saved views), the lighting (headlight or a sun,
     colors), the environment (background, fog), the rendering (filled or
     lines, textures, the state mask bit by bit), the culling (view frustum,
     freezing it to look at it from outside, LOD scale) and the

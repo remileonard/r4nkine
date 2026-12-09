@@ -662,6 +662,11 @@ flowchart LR
 
 Each node refers to meshes by index. Each mesh refers to a material by index. The index is `-1` when the mesh has no material.
 
+A model can also have routes and views. Only the OpenFlight loader fills them (section 7.3):
+
+- `routes`: the paths of the vehicles and of the eye. A `Route` has a name, its points (`RoutePoint`: the position, the speed in meters a second, the pitch and the roll in degrees), the node of the route and its matrix in the model (`toModel`), the node of its vehicle (`vehicle`, `-1` if none), and three flags: `host` (a path of the eye), `start` (the path at the start) and `closed` (the path loops).
+- `views`: the views saved in the file. A `View` has a name, the eye, the heading, the pitch and the field of view.
+
 ### 7.2 Loading a model
 
 Call `loadModel`. The function chooses the loader from the extension of the file. The function returns a shared pointer to the model.
@@ -707,6 +712,14 @@ The airframes of the module enhanced of libRealSpace use these conventions.
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
 
 A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) takes the n first characters of the name before it in the file: `////////////////////texture/road.rgb` after `/DATABASE/hong_kong/texture/fence.int` is `/DATABASE/hong_kong/texture/road.rgb`.
+
+The OpenFlight loader reads the routes of the SGI demos. These routes are comments that start with `*PF`:
+
+- On a group: `ROUTE` makes the group a route, `HOST_RT` makes it a path of the eye, and `HOST_START` makes it the path at the start.
+- On a face of one vertex: `UNITS= MPH` (or `KTS`, `KPH`, `MPS`, `FPS`), `SPEED`, `P` (pitch), `R` (roll) and `STR` (straight). The vertex is a point of the route, not a face. A value that is not given is the value of the point before.
+- An external reference in the route group is the vehicle of the route.
+
+The loader also reads the eyepoint palette (version 14.2) of the top file into `views`.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
@@ -804,6 +817,8 @@ Call `upload` to send a model to the GPU. The function returns a node. Add the n
 auto node = renderer.upload(*model);
 root->addChild(node);
 ```
+
+The second argument of `upload` gets the scene node of each model node, at the same index. A program moves the vehicle of a route with `nodes[route.vehicle]`.
 
 To upload only a part of a model, use these methods:
 
@@ -1353,6 +1368,8 @@ The class `r4::render::CameraPath` (`r4/render/camera_path.h`) reads the paths o
 
 `sample(s, point, direction)` gives the point and the direction at a distance along the path. `advance(s, v, dt)` moves the distance and the speed by a time step. A program puts the eye on the point with `Viewer::setEye`, and turns it to the direction with `Viewer::setAngles`.
 
+`setWaypoints(points, closed)` makes a path from the points of a route (`Waypoint`: the position, the speed, the pitch and the roll). Each point has its speed: `advance` uses the speed at the distance. `at(s)` gives a `Sample`: the point, the direction, the speed, the pitch and the roll, interpolated between the points.
+
 ### 13.6 The orbit camera
 
 The class `r4::render::Orbit` turns a camera around a point. The user moves the view with the mouse. The orbit uses the same method as the trackball of perfly.
@@ -1424,7 +1441,7 @@ The view is the standard viewer (section 13). It starts in `INSPECT`. The panel 
 | `s` (`INSPECT`) | Shows or hides the statistics |
 | W A S D, Space, C, arrows (`WALK`, `FLY`) | Move, go up and down, turn. Shift runs. |
 | `r`, `h` | Resets the view |
-| `t` | Flies the tour (a `.path` file) or stops it |
+| `t` | Flies the tour (a `.path` file or a route of the file) or stops it |
 | `v` | Starts or stops virtual reality |
 | Escape | Quits |
 
@@ -1450,13 +1467,16 @@ These options are available:
 | `-snap file` | Saves one frame to a file |
 | `-core` | Asks for a core OpenGL context |
 | `-vr` | Starts in virtual reality, when R4nkine is built with it |
+| `-tour NAME` | Flies the tour NAME at the start (`r4fly -tour Host_RT hk_sgi_demo.cflt`) |
+| `-board` | Puts the eye on board the vehicle of the tour, not behind it |
+| `-saved N` | Shows the saved view N (from 1) at the start |
 | `file.path` | A path of the eye of perfly over the file before it on the command line (`r4fly town.pfb tour.path`). The key `t` or the panel **Camera** flies the tour. |
 
 ### 15.4 Panels
 
 The left panel has these sections:
 
-- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views.
+- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views. It also has the tours: the menu of the tours, **Fly** or **Stop**, the speed, the lines of the paths, the eye behind the model of the tour or on board, the traffic (the routes that are not paths of the eye: their models move on their routes), and the buttons of the views saved in the file.
 - **Lighting** sets the light and its color.
 - **Environment** sets the background and the fog.
 - **Rendering** sets the lines, the textures and the state mask.

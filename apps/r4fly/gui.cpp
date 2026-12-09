@@ -191,10 +191,10 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         if (!app.tours.empty()) {
             std::vector<std::string> names;
             for (const Tour &t : app.tours) {
-                names.push_back(t.name);
+                names.push_back(t.start ? t.name + " (start)" : t.name);
             }
             if (g.menu("Tour", app.tour, names)) {
-                app.tourDistance = 0;
+                app.tours[app.tour].distance = 0;
             }
             g.columns(2);
             if (g.button(app.touring ? "Stop the Tour (T)" : "Fly the Tour (T)")) {
@@ -202,9 +202,27 @@ void settingsPanel(App &app, ui::Context &g, float height) {
             }
             g.toggle("Show the Paths", app.showPaths);
             g.columns(1);
-            g.slider("Tour Speed", app.tourScale, 0.1f, 10, "x %.2f", true);
             const Tour &t = app.tours[app.tour];
-            g.message(fmt("%.0f / %.0f, %.0f a second", app.tourDistance, t.path.length(), app.tourSpeed).c_str());
+            if (t.vehicle) {
+                g.toggle("Behind the Model (else on Board)", app.chase);
+            }
+            g.slider("Tour Speed", app.tourScale, 0.1f, 10, "x %.2f", true);
+            g.message(fmt("%.0f / %.0f, %.0f a second", t.distance, t.path.length(), t.speed).c_str());
+        } else if (!app.traffic.empty()) {
+            g.toggle("Show the Paths", app.showPaths);
+        }
+        if (!app.traffic.empty()) {
+            g.toggle(fmt("Traffic (%zu Models)", app.traffic.size()).c_str(), app.moveTraffic);
+        }
+        if (!app.views.empty()) {
+            g.label("Saved Views:");
+            g.columns(3);
+            for (const SavedView &sv : app.views) {
+                if (g.button(sv.name.c_str())) {
+                    app.showView(sv);
+                }
+            }
+            g.columns(1);
         }
     }
     if (g.section("Lighting", app.openLight)) {

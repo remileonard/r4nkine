@@ -156,6 +156,35 @@ struct Node {
     bool billboardPoint = false;
 };
 
+// A route of the SGI demos, in the *PF comments of an OpenFlight file: a group with ROUTE, an object of points (faces of one vertex),
+// each with UNITS, SPEED, P and R; HOST_RT: the eye travels it; HOST_START: the route of the start; an external reference in the
+// group: the model that travels it.
+struct RoutePoint {
+    Vec3 position;         // in the space of the route
+    float speed = 0;       // units of the model a second, from there
+    float pitch = 0;       // degrees
+    float roll = 0;        // degrees, the right side down
+    bool straight = false; // STR=1
+};
+struct Route {
+    std::string name;
+    int node = -1;       // the node of the route: its points are in its space
+    int vehicle = -1;    // the node of the model that travels it, under the route; -1: none
+    Mat4 toModel;        // from the space of the route to the space of the model
+    bool host = false;   // the eye travels it
+    bool start = false;  // the route of the start
+    bool closed = false; // its last point is its first
+    std::vector<RoutePoint> points;
+};
+// a view saved in the file (the eyepoints of OpenFlight)
+struct View {
+    std::string name;
+    Vec3 eye;
+    float heading = 0; // degrees, 0 along +Y, positive to the left
+    float pitch = 0;   // degrees, positive up
+    float fov = 0;     // degrees, 0: not given
+};
+
 struct Model {
     std::string source;
     std::vector<Node> nodes; // nodes[0] is the root
@@ -164,6 +193,8 @@ struct Model {
     std::vector<Image> images;
     // the state drawn when the camera gives none
     uint32_t defaultState = 0xffffffffu;
+    std::vector<Route> routes;
+    std::vector<View> views;
     Box bounds() const;
 };
 

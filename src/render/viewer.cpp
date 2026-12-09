@@ -334,7 +334,7 @@ void Viewer::apply(Camera &camera, float aspect) {
             zfar = std::max(distance_ + r * 4, znear * 2);
         } else {
             // the eye in the scene: near enough for the walls in front, far enough for the whole scene
-            znear = std::clamp(r * 1e-4f, 1e-3f, 0.1f);
+            znear = std::min(r * 1e-4f, 0.1f);
             zfar = std::max(length(eye_ - s.center) + r * 2, znear * 1000);
         }
     }

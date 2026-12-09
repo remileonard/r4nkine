@@ -138,7 +138,8 @@ public:
     }
 
     // its parts for an Instancer: scene::collectParts(*upload(model))
-    scene::NodePtr upload(const assets::Model &model);
+    // nodes: the node of each node of the model, by its index (to animate one: a vehicle of a route)
+    scene::NodePtr upload(const assets::Model &model, std::vector<scene::NodePtr> *nodes = nullptr);
     std::shared_ptr<GpuMesh> uploadMesh(const assets::Mesh &mesh);
     // the textures of the material, by role, besides its diffuse texture and its index texture
     struct MaterialTextures {

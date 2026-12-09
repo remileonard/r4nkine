@@ -149,6 +149,10 @@ std::string findAsset(const std::string &dir, const std::string &name) {
         if (fileExists(dir + name)) {
             return dir + name;
         }
+        // a path from the folder above (models/x.flt names texture/y.rgb, beside models/)
+        if (fileExists(dir + "../" + name)) {
+            return dir + "../" + name;
+        }
         for (const std::string &p : paths()) {
             if (fileExists(p + name)) {
                 return p + name;

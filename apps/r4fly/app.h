@@ -34,12 +34,34 @@ struct LoadedFile {
     size_t points = 0;
 };
 
-// a path of the eye (.path of perfly) over a file: the tour flies along it
+// a path over a file: a .path of perfly, or a route of the SGI demos in the file (its *PF comments): a tour that the eye flies
+// (HOST_RT), or the traffic, a model that travels its route without end
 struct Tour {
     std::string name;
-    render::CameraPath path; // in the space of the file
+    render::CameraPath path; // in the space of the route
     scene::NodePtr place;    // the file in the world
+    Mat4 toPlace{1.0f};      // from the space of the route to the file
     std::shared_ptr<scene::Geode> line;
+    // the model that travels it (a route), its matrix at rest
+    scene::NodePtr vehicle;
+    Mat4 vehicleRest{1.0f};
+    bool traffic = false; // not a tour: its model always travels it
+    bool start = false;   // HOST_START
+    float distance = 0;   // along the path
+    float speed = 0;
+    float stopped = 0; // seconds at a speed of 0 at the end of an open route
+    // the path in the world
+    Mat4 toWorld() const {
+        return place->matrix() * toPlace;
+    }
+};
+
+// a view saved in a file, in the world
+struct SavedView {
+    std::string name;
+    Vec3 eye;
+    float heading = 0;
+    float pitch = 0;
 };
 
 struct App {
@@ -54,20 +76,29 @@ struct App {
     float viewH = 30;
     float viewP = 25;
     float viewZ = 1;
-    // the tours (t plays or stops the selected one)
+    // the tours (t plays or stops the selected one) and the traffic
     std::vector<Tour> tours;
+    std::vector<Tour> traffic;
+    std::vector<SavedView> views;
     int tour = 0;
     bool touring = false;
-    float tourDistance = 0;
-    float tourSpeed = 0;
     float tourScale = 1; // multiplies the speed of the path
     bool showPaths = true;
+    bool moveTraffic = true;
+    bool chase = true; // a tour with a model: the eye behind it, else on board
     void playTour(bool on) {
         touring = on && tour >= 0 && tour < (int)tours.size();
         if (touring) {
             viewer.setMode(render::Viewer::Mode::FLY);
-            tourSpeed = 0;
+            tours[tour].speed = 0;
+            tours[tour].stopped = 0;
         }
+    }
+    void showView(const SavedView &v) {
+        playTour(false);
+        viewer.setMode(render::Viewer::Mode::FLY);
+        viewer.setEye(v.eye);
+        viewer.setAngles(v.heading, v.pitch, 0);
     }
     // a meter of the first file (its units taken as meters) in the world, where each file has a radius of 1: the eye height, the
     // speed and the body of WALK and FLY, and the scale of VR, in true meters

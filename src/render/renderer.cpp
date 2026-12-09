@@ -808,7 +808,7 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     return m;
 }
 
-scene::NodePtr Renderer::upload(const assets::Model &model) {
+scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::NodePtr> *out) {
     std::vector<gpu::TextureHandle> textures(model.images.size());
     for (size_t i = 0; i < model.images.size(); i++) {
         textures[i] = uploadImage(model.images[i], model.images[i].mipmaps);
@@ -875,6 +875,9 @@ scene::NodePtr Renderer::upload(const assets::Model &model) {
                 nodes[i]->addChild(nodes[c]);
             }
         }
+    }
+    if (out) {
+        *out = nodes;
     }
     if (nodes.empty()) {
         return scene::make<scene::Group>();

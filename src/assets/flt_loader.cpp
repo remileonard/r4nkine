@@ -3,10 +3,15 @@
 // The faces are gathered into meshes by texture, material and mode under each node; the .attr files give the wrap of the textures.
 #include "r4/assets/model.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
+#include <sstream>
+#include <string>
 
 namespace r4::assets {
 namespace {
@@ -53,6 +58,9 @@ enum {
     OP_VERTEX_CT = 71,
     OP_VERTEX_LIST = 72,
     OP_LOD = 73,
+    OP_COMMENT = 31,
+    OP_LONG_ID = 33,
+    OP_EYEPOINT_PALETTE = 83,
     OP_MATERIAL = 113
 };
 
@@ -112,7 +120,55 @@ struct Face {
     int lightmode = 0;
     int subface = 0;
     std::vector<FVertex> v;
+    std::string comment; // a point of a route: its *PF comment
 };
+
+// a *PF comment: its words, KEY= value or a flag, in upper case
+std::map<std::string, std::string> pfWords(const std::string &text) {
+    std::map<std::string, std::string> w;
+    if (text.compare(0, 3, "*PF") != 0) {
+        return w;
+    }
+    std::istringstream in(text.substr(3));
+    std::string line;
+    while (std::getline(in, line)) {
+        const size_t eq = line.find('=');
+        auto trim = [](std::string s) {
+            const size_t a = s.find_first_not_of(" \t\r");
+            const size_t b = s.find_last_not_of(" \t\r");
+            return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+        };
+        std::string key = trim(line.substr(0, eq));
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
+            return (char)std::toupper(c);
+        });
+        if (!key.empty()) {
+            w[key] = eq == std::string::npos ? std::string("1") : trim(line.substr(eq + 1));
+        }
+    }
+    return w;
+}
+
+// meters a second in one unit of the *PF speeds
+double speedUnit(const std::string &units) {
+    std::string u = units;
+    std::transform(u.begin(), u.end(), u.begin(), [](unsigned char c) {
+        return (char)std::toupper(c);
+    });
+    if (u == "KTS" || u == "KNOTS" || u == "KT") {
+        return 1852.0 / 3600.0;
+    }
+    if (u == "KPH" || u == "KMH" || u == "KM/H") {
+        return 1000.0 / 3600.0;
+    }
+    if (u == "MPS" || u == "M/S") {
+        return 1;
+    }
+    if (u == "FPS" || u == "FT/S") {
+        return 0.3048;
+    }
+    return 1609.344 / 3600.0; // MPH
+}
 
 struct Batch {
     int texture;
@@ -130,6 +186,7 @@ struct File;
 
 struct Shared {
     Model &model;
+    int files = 0;                     // the files read: the first one gives the views
     std::map<std::string, int> refs;   // external file -> node index
     std::map<std::string, int> images; // image path -> index
     int depth = 0;
@@ -150,6 +207,11 @@ struct File {
     std::string dir;
     int version = 0;
     double unit = 1;
+    double metersPerUnit = 1; // the units of the coordinates of the header
+    bool topFile = false;
+    std::map<int, int> parentOf; // node -> its parent in this file
+    std::map<int, int> routeOf;  // node -> the route it is in (index in model.routes)
+    std::string speedUnits = "MPH";
     std::vector<Vec4> palette;
     bool oldPalette = false;
     std::vector<FMaterial> materials = std::vector<FMaterial>(256);
@@ -494,8 +556,84 @@ struct File {
         model.nodes.push_back(n);
         if (parent >= 0) {
             model.nodes[parent].children.push_back(i);
+            parentOf[i] = parent;
+            auto r = routeOf.find(parent);
+            if (r != routeOf.end()) {
+                routeOf[i] = r->second;
+            }
         }
         return i;
+    }
+
+    // a *PF comment of a node: ROUTE (HOST_START) makes a route of it, HOST_RT: the eye travels the route it is in
+    void nodeComment(int n, const std::string &text) {
+        const auto w = pfWords(text);
+        if (w.count("ROUTE")) {
+            Route r;
+            r.name = model.nodes[n].name;
+            r.node = n;
+            r.start = w.count("HOST_START") > 0;
+            routeOf[n] = (int)model.routes.size();
+            model.routes.push_back(r);
+        }
+        auto r = routeOf.find(n);
+        if (r != routeOf.end() && (w.count("HOST_RT") || w.count("HOST_START"))) {
+            model.routes[r->second].host = model.routes[r->second].host || w.count("HOST_RT") > 0;
+            model.routes[r->second].start = model.routes[r->second].start || w.count("HOST_START") > 0;
+        }
+    }
+
+    // a face of one vertex in a route: a point, in the space of the route, with the speed, the pitch and the roll of its comment
+    // (those of the point before when it gives none)
+    void routePoint(int owner, const Face &fc) {
+        Route &route = model.routes[routeOf[owner]];
+        Mat4 m(1.0f);
+        for (int n = owner; n != route.node && n >= 0;) {
+            m = model.nodes[n].local * m;
+            auto p = parentOf.find(n);
+            n = p == parentOf.end() ? -1 : p->second;
+        }
+        RoutePoint pt;
+        if (!route.points.empty()) {
+            pt = route.points.back();
+            pt.straight = false;
+        }
+        pt.position = transformPoint(m, {(float)fc.v[0].xyz[0], (float)fc.v[0].xyz[1], (float)fc.v[0].xyz[2]});
+        const auto w = pfWords(fc.comment);
+        auto number = [&](const char *key, float &out, double k) {
+            auto it = w.find(key);
+            if (it != w.end()) {
+                out = (float)(std::atof(it->second.c_str()) * k);
+            }
+        };
+        if (w.count("UNITS")) {
+            speedUnits = w.at("UNITS");
+        }
+        number("SPEED", pt.speed, speedUnit(speedUnits) / metersPerUnit);
+        number("P", pt.pitch, 1);
+        number("R", pt.roll, 1);
+        pt.straight = w.count("STR") && w.at("STR") != "0";
+        route.points.push_back(pt);
+    }
+
+    // the eyepoints of OpenFlight 14: 10 records of 272 bytes after 8, the valid ones are views
+    void eyepoints(const unsigned char *r, int len) {
+        if (!topFile || version < 1400 || version >= 1500) {
+            return;
+        }
+        for (int k = 0; k < 10 && 8 + 272 * (k + 1) <= len; k++) {
+            const unsigned char *e = r + 8 + 272 * k;
+            if (sbe32(e + 220) != 1) {
+                continue;
+            }
+            View v;
+            v.name = "View " + std::to_string(k + 1);
+            v.eye = {bef(e + 180), bef(e + 184), bef(e + 188)};
+            v.heading = -bef(e + 32);
+            v.pitch = std::clamp(-bef(e + 28), -89.0f, 89.0f);
+            v.fov = bef(e + 100);
+            model.views.push_back(v);
+        }
     }
 
     // -1 on error
@@ -503,6 +641,7 @@ struct File {
         size_t sl = path.find_last_of("/\\");
         dir = sl == std::string::npos ? std::string() : path.substr(0, sl + 1);
         int root = newNode(path, -1);
+        topFile = sh.files++ == 0;
         struct Level {
             int container;
             Face face;
@@ -529,6 +668,8 @@ struct File {
                     int mult = sbe16(r + 60);
                     version = sbe32(r + 12);
                     unit = mult > 0 ? mult : mult < 0 ? 1.0 / -mult : 1;
+                    static const double meters[9] = {1, 1000, 1, 1, 0.3048, 0.0254, 1, 1, 1852};
+                    metersPerUnit = r[62] < 9 ? meters[r[62]] : 1;
                 }
                 break;
             case OP_COLOR_PALETTE:
@@ -610,6 +751,13 @@ struct File {
                 }
                 int n = newNode(name, parent);
                 int child = n;
+                if (op == OP_EXTREF) {
+                    // the model that travels a route
+                    auto rt = routeOf.find(n);
+                    if (rt != routeOf.end() && model.routes[rt->second].vehicle < 0) {
+                        model.routes[rt->second].vehicle = n;
+                    }
+                }
                 if (op == OP_LOD || op == OP_OLD_LOD) {
                     double in;
                     double out;
@@ -638,6 +786,14 @@ struct File {
                     }
                     ref = expandName(ref);
                     std::string found = findFile(dir, ref);
+                    // a .cflt for a .flt, and the reverse
+                    for (const char *a : {".cflt", ".flt"}) {
+                        const std::string b = std::string(a) == ".cflt" ? ".flt" : ".cflt";
+                        const size_t al = std::strlen(a);
+                        if (found.empty() && ref.size() > al && ref.compare(ref.size() - al, al, a) == 0) {
+                            found = findFile(dir, ref.substr(0, ref.size() - al) + b);
+                        }
+                    }
                     if (found.empty()) {
                         std::fprintf(stderr, "r4: flt: %s not found\n", ref.c_str());
                     } else {
@@ -730,13 +886,42 @@ struct File {
                         for (size_t d = stack.size() - 1; d-- > 0 && owner < 0;) {
                             owner = stack[d].container;
                         }
-                        if (owner >= 0) {
-                            addFace(owner, stack.back().face);
+                        Face &fc = stack.back().face;
+                        if (owner >= 0 && fc.v.size() == 1 && routeOf.count(owner)) {
+                            routePoint(owner, fc);
+                        } else if (owner >= 0) {
+                            addFace(owner, fc);
                         }
                     }
                     stack.pop_back();
                 }
                 lastFace = false;
+                break;
+            case OP_COMMENT: {
+                std::string text((const char *)r + 4, (size_t)(len - 4));
+                text = text.c_str();
+                if (lastFace) {
+                    face.comment = text;
+                } else if (last >= 0) {
+                    nodeComment(last, text);
+                }
+                break;
+            }
+            case OP_LONG_ID:
+                if (last >= 0 && !lastFace && len > 4) {
+                    std::string id((const char *)r + 4, (size_t)(len - 4));
+                    id = id.c_str();
+                    if (!id.empty()) {
+                        model.nodes[last].name = id;
+                        auto rt = routeOf.find(last);
+                        if (rt != routeOf.end() && model.routes[rt->second].node == last) {
+                            model.routes[rt->second].name = id;
+                        }
+                    }
+                }
+                break;
+            case OP_EYEPOINT_PALETTE:
+                eyepoints(r, len);
                 break;
             case OP_PUSH_SUBFACE:
                 subface++;
@@ -804,6 +989,25 @@ std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error) {
         return nullptr;
     }
     model->nodes[0].children.push_back(root);
+    // the routes: from their space to the model; closed when the last point is the first
+    std::vector<int> parent(model->nodes.size(), -1);
+    for (size_t i = 0; i < model->nodes.size(); i++) {
+        for (int c : model->nodes[i].children) {
+            if (c >= 0 && c < (int)parent.size() && parent[c] < 0) {
+                parent[c] = (int)i;
+            }
+        }
+    }
+    for (Route &r : model->routes) {
+        r.toModel = Mat4(1.0f);
+        for (int n = r.node; n >= 0; n = parent[n]) {
+            r.toModel = model->nodes[n].local * r.toModel;
+        }
+        if (r.points.size() > 2 && length(r.points.front().position - r.points.back().position) < 1e-3f * (1 + length(r.points.front().position))) {
+            r.points.pop_back();
+            r.closed = true;
+        }
+    }
     if (model->meshes.empty()) {
         if (error) {
             *error = path + ": nothing to draw";

@@ -916,6 +916,19 @@ static void testCameraPath() {
         p.advance(s, v, 0.5f);
     }
     CHECK(near(v, 10) && s >= 0 && s < p.length());
+    // waypoints: their speed, pitch and roll interpolated along the length; the speed follows them
+    render::CameraPath w;
+    w.setWaypoints({{{0, 0, 0}, 10, 0, 0}, {{100, 0, 0}, 30, -10, 20}, {{100, 100, 0}, 30, 0, 0}}, false);
+    CHECK(w.hasWaypoints() && !w.closed() && near(w.length(), 200));
+    render::CameraPath::Sample a = w.at(50);
+    CHECK(near(a.point, {50, 0, 0}, 1e-3f) && near(a.speed, 20) && near(a.pitch, -5) && near(a.roll, 10));
+    float ws = 50;
+    float wv = 0;
+    w.advance(ws, wv, 0.1f);
+    CHECK(near(wv, 20) && near(ws, 52));
+    w.setWaypoints({{{0, 0, 0}, 5}, {{10, 0, 0}, 5}, {{10, 10, 0}, 5}, {{0, 0, 0}, 5}}, true);
+    CHECK(w.closed() && w.points().size() == 3 && std::fabs(w.length() - (20 + std::sqrt(200.0f))) < 1e-3f);
+
     // open: no fillet at the ends, s stops at the end
     CHECK(p.parse("line 0 0 0 10 0 0\nfillet 5\nline 10 0 0 10 10 0\n", &err) && !p.closed());
     p.sample(1e6f, pt, dir);
