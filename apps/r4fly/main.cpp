@@ -132,21 +132,6 @@ void applyPostList(render::PostSettings &s, const std::string &list) {
     }
 }
 
-#ifdef R4FLY_XR
-// from a to b: the Y axis of a mesh made from (0, 0, 0) to (0, 1, 0)
-Mat4 segmentMatrix(Vec3 a, Vec3 b) {
-    const Vec3 y = b - a;
-    const Vec3 d = length(y) > 0 ? normalize(y) : axes::kForward;
-    Vec3 x = cross(d, axes::kUp);
-    x = length(x) > 1e-4f ? normalize(x) : axes::kRight;
-    Mat4 m(1.0f);
-    m[0] = Vec4(x, 0);
-    m[1] = Vec4(y, 0);
-    m[2] = Vec4(cross(x, d), 0);
-    m[3] = Vec4(a, 1);
-    return m;
-}
-
 // a path drawn over its file: a line, not hit by the clicks
 std::shared_ptr<scene::Geode> makePathLine(render::Renderer &renderer, const render::CameraPath &path, const std::string &name, uint32_t color) {
     assets::Mesh m;
@@ -234,6 +219,21 @@ void updateTours(App &app, float dt) {
             }
         }
     }
+}
+
+#ifdef R4FLY_XR
+// from a to b: the Y axis of a mesh made from (0, 0, 0) to (0, 1, 0)
+Mat4 segmentMatrix(Vec3 a, Vec3 b) {
+    const Vec3 y = b - a;
+    const Vec3 d = length(y) > 0 ? normalize(y) : axes::kForward;
+    Vec3 x = cross(d, axes::kUp);
+    x = length(x) > 1e-4f ? normalize(x) : axes::kRight;
+    Mat4 m(1.0f);
+    m[0] = Vec4(x, 0);
+    m[1] = Vec4(y, 0);
+    m[2] = Vec4(cross(x, d), 0);
+    m[3] = Vec4(a, 1);
+    return m;
 }
 
 // the ray of the teleport: a line from (0, 0, 0) to (0, 1, 0)
