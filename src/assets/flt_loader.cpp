@@ -27,6 +27,12 @@ enum DrawType {
 };
 
 // the light mode of a face (version 13 and later)
+// the magnify filters of a .attr that bring in the detail texture of the face
+enum MagFilter {
+    MAG_ADD_DETAIL = 5,
+    MAG_MODULATE_DETAIL = 6
+};
+
 enum LightMode {
     LIGHT_FLAT = 0,
     LIGHT_GOURAUD = 1,
@@ -115,6 +121,7 @@ struct FMaterial {
 struct Face {
     Vec4 color{1, 1, 1, 1};
     int texture = -1;
+    int detail = -1; // the detail texture
     int material = -1;
     int drawtype = 0;
     int templ = 0;
@@ -181,6 +188,7 @@ struct Batch {
     bool vcolors;
     Vec4 color;
     Mesh mesh;
+    int detail = -1;
 };
 
 struct File;
@@ -191,6 +199,7 @@ struct Shared {
     std::map<std::string, int> refs;   // external file -> node index
     std::map<std::string, int> images; // image path -> index
     std::set<int> blendImages;         // the images of the BLEND environment
+    std::map<int, int> detailModes;    // the images magnified with a detail texture: MAG_ADD_DETAIL or MAG_MODULATE_DETAIL
     int depth = 0;
     explicit Shared(Model &m) : model(m) {
     }
@@ -348,13 +357,13 @@ struct File {
         }
         fn = normalize(fn);
         bool vcolors = m && (fc.lightmode == LIGHT_GOURAUD || fc.lightmode == LIGHT_LIT_GOURAUD) && fc.v[0].hasColor;
-        Batch local{fc.texture, m ? fc.material : -1, drawtype, transp, decal, alpha, vcolors, fc.color, Mesh()};
+        Batch local{fc.texture, m ? fc.material : -1, drawtype, transp, decal, alpha, vcolors, fc.color, Mesh(), fc.detail};
         Batch *b = nullptr;
         if (billboard) {
             b = &local;
         } else {
             for (Batch &c : batches[owner]) {
-                if (c.texture == fc.texture && c.material == local.material && c.drawtype == drawtype && c.transp == transp && c.decal == decal && c.alphatex == alpha && c.vcolors == vcolors && (!m || vcolors || (c.color.x == fc.color.x && c.color.y == fc.color.y && c.color.z == fc.color.z && c.color.w == fc.color.w))) {
+                if (c.texture == fc.texture && c.detail == fc.detail && c.material == local.material && c.drawtype == drawtype && c.transp == transp && c.decal == decal && c.alphatex == alpha && c.vcolors == vcolors && (!m || vcolors || (c.color.x == fc.color.x && c.color.y == fc.color.y && c.color.z == fc.color.z && c.color.w == fc.color.w))) {
                     b = &c;
                     break;
                 }
@@ -434,6 +443,12 @@ struct File {
         if (t != textures.end()) {
             mat.diffuseImage = t->second;
             mat.textureBlend = sh.blendImages.count(t->second) > 0;
+            auto d = textures.find(b.detail);
+            auto mode = sh.detailModes.find(t->second);
+            if (d != textures.end() && mode != sh.detailModes.end()) {
+                mat.detailImage = d->second;
+                mat.detailModulate = mode->second == MAG_MODULATE_DETAIL;
+            }
         }
         mat.doubleSided = !(b.drawtype == DRAW_SOLID_CULLED && !b.decal);
         mat.decal = b.decal > 0;
@@ -451,9 +466,9 @@ struct File {
     }
 
     void build() {
-        std::map<std::tuple<int, int, int, bool, int, bool, bool, float, float, float, float>, int> mats;
+        std::map<std::tuple<int, int, int, int, bool, int, bool, bool, float, float, float, float>, int> mats;
         auto materialOf = [&](const Batch &b) {
-            auto key = std::make_tuple(b.texture, b.material, b.drawtype, b.transp, b.decal, b.alphatex, b.vcolors, b.color.x, b.color.y, b.color.z, b.color.w);
+            auto key = std::make_tuple(b.texture, b.detail, b.material, b.drawtype, b.transp, b.decal, b.alphatex, b.vcolors, b.color.x, b.color.y, b.color.z, b.color.w);
             auto it = mats.find(key);
             if (it != mats.end()) {
                 return it->second;
@@ -489,19 +504,24 @@ struct File {
         }
     }
 
-    // the filters at 28 (minify) and 32 (magnify): 0 the point; the wrap of u at 40 and of v at 44: 0 repeat, 1 clamp, 3 the
-    // method at 36; the environment at 60: 1 BLEND. Gives true for BLEND.
-    static bool readAttr(Image &img, const std::string &path) {
+    // the filters at 28 (minify) and 32 (magnify): 0 the point, 5 and 6 with a detail texture; the wrap of u at 40 and of v at
+    // 44: 0 repeat, 1 clamp, 3 the method at 36; the environment at 60: 1 BLEND
+    struct Attr {
+        bool blend = false;
+        int mag = 1;
+    };
+    static Attr readAttr(Image &img, const std::string &path) {
+        Attr at;
         FILE *fp = std::fopen((path + ".attr").c_str(), "rb");
         if (!fp) {
-            return false;
+            return at;
         }
         unsigned char a[64];
-        bool blend = false;
         if (std::fread(a, 1, sizeof a, fp) == sizeof a) {
             img.nearestMin = sbe32(a + 28) == 0;
-            img.nearestMag = sbe32(a + 32) == 0;
-            blend = sbe32(a + 60) == 1;
+            at.mag = sbe32(a + 32);
+            img.nearestMag = at.mag == 0;
+            at.blend = sbe32(a + 60) == 1;
             int method = sbe32(a + 36);
             for (int k = 0; k < 2; k++) {
                 int w = sbe32(a + 40 + 4 * k);
@@ -512,7 +532,7 @@ struct File {
             }
         }
         std::fclose(fp);
-        return blend;
+        return at;
     }
 
     void loadTexture(const unsigned char *r, int len) {
@@ -542,8 +562,12 @@ struct File {
             image = -1;
             if (loadImage(path, img, &err)) {
                 image = (int)model.images.size();
-                if (readAttr(img, path)) {
+                const Attr at = readAttr(img, path);
+                if (at.blend) {
                     sh.blendImages.insert(image);
+                }
+                if (at.mag == MAG_ADD_DETAIL || at.mag == MAG_MODULATE_DETAIL) {
+                    sh.detailModes[image] = at.mag;
                 }
                 model.images.push_back(std::move(img));
             } else {
@@ -842,6 +866,7 @@ struct File {
                 face.drawtype = len > 18 ? r[18] : 0;
                 face.templ = len > 25 ? r[25] : 0;
                 face.texture = len >= 30 ? sbe16(r + 28) : -1;
+                face.detail = len >= 28 ? sbe16(r + 26) : -1;
                 face.material = len >= 32 ? sbe16(r + 30) : -1;
                 face.lightmode = len > 48 && version >= 13 ? r[48] : 0;
                 uint32_t flags = len >= 48 && version >= 13 ? be32(r + 44) : 0;

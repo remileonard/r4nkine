@@ -38,6 +38,7 @@ struct MaterialInstance {
     gpu::TextureHandle normalTexture;
     gpu::TextureHandle metallicRoughnessTexture;
     gpu::TextureHandle occlusionTexture;
+    gpu::TextureHandle detailTexture;
     gpu::BufferHandle uniforms;
     uint32_t id = 0; // for sorting
 };
@@ -147,6 +148,7 @@ public:
         gpu::TextureHandle normal;
         gpu::TextureHandle metallicRoughness;
         gpu::TextureHandle occlusion;
+        gpu::TextureHandle detail;
     };
     std::shared_ptr<MaterialInstance> createMaterial(const assets::Material &m, gpu::TextureHandle texture = {}, gpu::TextureHandle indexTexture = {}, const MaterialTextures &more = {});
     gpu::TextureHandle uploadImage(const assets::Image &image, bool mipmaps = true);

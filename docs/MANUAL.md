@@ -717,6 +717,7 @@ A texture of OpenFlight can have a `.attr` file next to it (`road.rgb.attr`). Th
 
 - The wrap of u and v: repeat or clamp (`Image::clampS`, `Image::clampT`).
 - The point filters: a minify or magnify filter of 0 sets `Image::nearestMin` or `Image::nearestMag`. The texels are then squares.
+- The magnify filters `ADD_DETAIL` (5) and `MODULATE_DETAIL` (6): the detail texture of the face (its record gives it next to the texture) becomes `Material::detailImage`. The detail is 16 times finer than the texture (`detailScale`), as the default level of SGI. It comes in when a texel of the texture covers more than 1 pixel on the screen, and it is complete at 16 pixels. `ADD_DETAIL` adds the grey of the detail minus 0.5 to the color; `MODULATE_DETAIL` multiplies the color by 2 x the grey (`detailModulate`). The sea of Hong Kong uses it.
 - The environment `BLEND`: it sets `Material::textureBlend`. The grey of the texture takes the color of the face to white, and the alpha of the texture multiplies the alpha. The sky of the SGI demos uses it. Other environments multiply the color by the texture.
 
 A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) takes the n first characters of the name before it in the file: `////////////////////texture/road.rgb` after `/DATABASE/hong_kong/texture/fence.int` is `/DATABASE/hong_kong/texture/road.rgb`.

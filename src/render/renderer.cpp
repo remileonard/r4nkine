@@ -57,7 +57,7 @@ struct MaterialBlock {
     float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none)
     float pbr2[4];      // metallic-roughness texture (1: there), strength of the occlusion texture (0: none)
     float effect[4];    // uv scroll by second (u, v), distances of the fade (start, end)
-    float effect2[4];   // multiply (1), texture blend (1)
+    float effect2[4];   // multiply (1), texture blend (1), detail (1 add, 2 modulate), detail scale
 };
 
 // the matrix of a placement in the vertex shader, as Instancer::matrixOf, grown by drawUp.w
@@ -197,6 +197,7 @@ uniform sampler2D emissiveMap;
 uniform sampler2D normalMap;
 uniform sampler2D metallicRoughnessMap;
 uniform sampler2D occlusionMap;
+uniform sampler2D detailMap;
 in vec4 vShadow;
 in vec3 vNormal;
 in vec3 vPosition;
@@ -381,6 +382,14 @@ void main() {
             base = vec4(mix(base.rgb, vec3(1.0), t.r), base.a * t.a);
         } else {
             base *= t;
+        }
+        if (effect2.z > 0.5 && options.x > 0.5) {
+            // the detail comes in from 1 to 16 pixels a texel
+            vec2 st = uv * vec2(textureSize(diffuseMap, 0));
+            float lod = 0.5 * log2(max(max(dot(dFdx(st), dFdx(st)), dot(dFdy(st), dFdy(st))), 1e-12));
+            float f = clamp(-lod / 4.0, 0.0, 1.0);
+            vec3 d = texture(detailMap, uv * effect2.w).rgb;
+            base.rgb = effect2.z < 1.5 ? clamp(base.rgb + f * (d - 0.5), 0.0, 1.0) : base.rgb * mix(vec3(1.0), 2.0 * d, f);
         }
     }
     if (flags.y > 0.0 && base.a < flags.y) {
@@ -606,7 +615,7 @@ bool Renderer::createShaders() {
     d.vertex = kVertexShader;
     d.fragment = kFragmentShader;
     d.uniformBlocks = {{"Frame", FRAME_SLOT}, {"Material", MATERIAL_SLOT}};
-    d.samplers = {{"diffuseMap", 0}, {"shadowMap", 1}, {"indexMap", 2}, {"emissiveMap", 3}, {"normalMap", 4}, {"metallicRoughnessMap", 5}, {"occlusionMap", 6}};
+    d.samplers = {{"diffuseMap", 0}, {"shadowMap", 1}, {"indexMap", 2}, {"emissiveMap", 3}, {"normalMap", 4}, {"metallicRoughnessMap", 5}, {"occlusionMap", 6}, {"detailMap", 7}};
     d.debugName = "phong";
     shader_ = device_.createShader(d);
     if (!shader_) {
@@ -769,6 +778,7 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     m->normalTexture = more.normal;
     m->metallicRoughnessTexture = more.metallicRoughness;
     m->occlusionTexture = more.occlusion;
+    m->detailTexture = more.detail;
     m->id = nextMaterialId_++;
     MaterialBlock b{};
     b.diffuse[0] = p.diffuse.x;
@@ -812,6 +822,8 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.effect[3] = p.fadeEnd;
     b.effect2[0] = p.alpha == assets::AlphaMode::MULTIPLY ? 1.0f : 0.0f;
     b.effect2[1] = p.textureBlend ? 1.0f : 0.0f;
+    b.effect2[2] = more.detail ? (p.detailModulate ? 2.0f : 1.0f) : 0.0f;
+    b.effect2[3] = p.detailScale;
     m->uniforms = device_.createBuffer(gpu::BufferUsage::UNIFORM, &b, sizeof b, false);
     return m;
 }
@@ -833,6 +845,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::N
         more.normal = textureOf(m.normalImage);
         more.metallicRoughness = textureOf(m.metallicRoughnessImage);
         more.occlusion = textureOf(m.occlusionImage);
+        more.detail = textureOf(m.detailImage);
         materials.push_back(createMaterial(m, texture, indexTexture, more));
     }
     std::vector<std::shared_ptr<GpuMesh>> meshes;
@@ -1406,6 +1419,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
                 device_.bindTexture(4, it.material->normalTexture ? it.material->normalTexture : white_);
                 device_.bindTexture(5, it.material->metallicRoughnessTexture ? it.material->metallicRoughnessTexture : white_);
                 device_.bindTexture(6, it.material->occlusionTexture ? it.material->occlusionTexture : white_);
+                device_.bindTexture(7, it.material->detailTexture ? it.material->detailTexture : white_);
                 lastMaterial = it.material;
             }
             if (it.mesh != lastMesh) {

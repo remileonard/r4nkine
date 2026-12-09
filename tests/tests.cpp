@@ -957,6 +957,25 @@ static void testPfi() {
     CHECK(!assets::decodeImage(d.data(), d.size(), img, &err));
 }
 
+// an SGI image of dimension 2: one channel, its height kept
+static void testSgiDimension2() {
+    std::vector<uint8_t> d(512, 0);
+    const uint16_t head[6] = {474, 0x0001, 2, 2, 3, 1}; // magic, verbatim and 1 byte, dimension, width, height, channels
+    for (int i = 0; i < 6; i++) {
+        d[2 * i] = (uint8_t)(head[i] >> 8);
+        d[2 * i + 1] = (uint8_t)head[i];
+    }
+    d[2] = 0;
+    d[3] = 1;
+    for (int i = 0; i < 6; i++) {
+        d.push_back((uint8_t)(i * 40));
+    }
+    assets::Image img;
+    std::string err;
+    CHECK(assets::decodeImage(d.data(), d.size(), img, &err) && img.width == 2 && img.height == 3 && img.channels == 1);
+    CHECK(img.pixels.size() == 6 && img.pixels[5] == 200);
+}
+
 // the compressed OpenFlight (.cflt) is read as a .flt; an absolute path of a database is found by its end in a copied tree
 static void testCfltAndPaths(const std::string &dir) {
     namespace fs = std::filesystem;
@@ -989,6 +1008,7 @@ int main(int argc, char **argv) {
     testViewer();
     testCameraPath();
     testPfi();
+    testSgiDimension2();
     testCfltAndPaths(dir);
     testLoaders(dir);
     testLegacyFormats(dir);

@@ -292,10 +292,11 @@ static bool loadSGI(const std::vector<uint8_t> &d, Image &img, std::string *erro
     int w = (int)be16(&d[6]);
     int h = (int)be16(&d[8]);
     int zs = (int)be16(&d[10]);
-    if (be16(&d[4]) < 3) {
+    // the dimension: 1 a row, 2 an image of one channel, 3 an image of zs channels
+    if (be16(&d[4]) < 2) {
         h = 1;
     }
-    if (be16(&d[4]) < 2) {
+    if (be16(&d[4]) < 3) {
         zs = 1;
     }
     if (w <= 0 || h <= 0 || zs <= 0 || zs > 4 || (bpc != 1 && bpc != 2)) {
