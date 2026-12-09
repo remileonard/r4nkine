@@ -730,6 +730,8 @@ The OpenFlight loader reads the routes of the SGI demos. These routes are commen
 
 The loader also reads the eyepoint palette (version 14.2) of the top file into `views`.
 
+A group whose name starts with `templat` is not shown: it holds the drawings that the modeler put around the model (the 747 of Hong Kong has one).
+
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
 The glTF loader changes the PBR materials to the materials of R4nkine:
@@ -1485,7 +1487,7 @@ These options are available:
 
 The left panel has these sections:
 
-- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views. It also has the tours: the menu of the tours, **Fly** or **Stop**, the speed, the lines of the paths, the eye behind the model of the tour or on board, the traffic (the routes that are not paths of the eye: their models move on their routes), and the buttons of the views saved in the file.
+- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views. It also has the tours: the menu of the tours, **Fly** or **Stop**, the speed, the lines of the paths, the eye behind the model of the tour or on board, the traffic (the routes that are not paths of the eye: their models move on their routes), and the buttons of the views saved in the file. The group `SHADOW` of the model of a route (a flat shape under the wheels) goes on the ground under the model at each frame: a ray of ISECT finds the ground, and the shadow turns to the heading of the model.
 - **Lighting** sets the light and its color.
 - **Environment** sets the background and the fog.
 - **Rendering** sets the lines, the textures and the state mask.

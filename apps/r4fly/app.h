@@ -45,6 +45,10 @@ struct Tour {
     // the model that travels it (a route), its matrix at rest
     scene::NodePtr vehicle;
     Mat4 vehicleRest{1.0f};
+    // the shadow of the model (its group SHADOW, taken out of the model) on the ground under it; toShadow: from the space of the
+    // vehicle's children to the parent of the group
+    std::shared_ptr<scene::Group> shadow;
+    Mat4 toShadow{1.0f};
     bool traffic = false; // not a tour: its model always travels it
     bool start = false;   // HOST_START
     float distance = 0;   // along the path

@@ -1026,6 +1026,19 @@ std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error) {
         return nullptr;
     }
     model->nodes[0].children.push_back(root);
+    // the templates of the modeler (a group "templat...": the drawings of the model around it) are not shown
+    for (Node &n : model->nodes) {
+        auto &ch = n.children;
+        ch.erase(std::remove_if(ch.begin(), ch.end(),
+                                [&](int c) {
+                                    std::string name = c >= 0 && c < (int)model->nodes.size() ? model->nodes[c].name : "";
+                                    for (char &k : name) {
+                                        k = (char)std::tolower((unsigned char)k);
+                                    }
+                                    return name.compare(0, 7, "templat") == 0;
+                                }),
+                 ch.end());
+    }
     // the routes: from their space to the model; closed when the last point is the first
     std::vector<int> parent(model->nodes.size(), -1);
     for (size_t i = 0; i < model->nodes.size(); i++) {

@@ -166,6 +166,57 @@ Mat4 poseOn(const render::CameraPath &path, float s) {
     return translate(a.point) * rotate(radians(axes::headingOf(a.direction)), axes::kUp) * rotate(radians(axes::pitchOf(a.direction)), axes::kRight) * rotate(radians(a.roll), axes::kForward);
 }
 
+// a group SHADOW under n, its parent, and the matrix from the space of the children of n to that parent
+bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::Node *&parent, Mat4 &toParent) {
+    for (const scene::NodePtr &c : n.children()) {
+        std::string name = c->name();
+        for (char &k : name) {
+            k = (char)std::toupper((unsigned char)k);
+        }
+        if (name == "SHADOW") {
+            shadow = c;
+            parent = &n;
+            toParent = m;
+            return true;
+        }
+        if (findShadow(*c, m * c->matrix(), shadow, parent, toParent)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the ISECT mask bit of the ground: the vehicles do not have it
+constexpr uint32_t GROUND_ISECT = 1u;
+
+// the shadow flat on the ground under the model, turned to its heading; hidden when nothing is under it
+void placeShadow(App &app, Tour &t) {
+    if (!t.shadow) {
+        return;
+    }
+    const Mat4 frame = t.toWorld() * t.vehicle->matrix() * t.toShadow;
+    const float s = maxScale(frame);
+    const Vec3 up = axes::kUp;
+    const Vec3 o = transformPoint(frame, Vec3(0.0f));
+    scene::Hit hit;
+    if (s <= 0 || !scene::intersect(*app.models, {o, o - up * (20000 * s)}, hit, GROUND_ISECT)) {
+        t.shadow->setMask(0);
+        return;
+    }
+    Vec3 f = transformVector(frame, Vec3(0, 1, 0));
+    f -= up * dot(f, up);
+    f = length(f) > 1e-9f ? normalize(f) : axes::kForward;
+    Mat4 w(1.0f);
+    w[0] = Vec4(cross(f, up) * s, 0);
+    w[1] = Vec4(f * s, 0);
+    w[2] = Vec4(up * s, 0);
+    // the shadow of the model lies under its wheels: there on the ground, 0.3 units over it
+    const float low = t.shadow->children()[0]->bounds().center.z;
+    w[3] = Vec4(hit.point + up * (s * (0.3f - low)), 1);
+    t.shadow->setMatrix(inverse(t.place->matrix()) * w);
+    t.shadow->setMask(0xffffffffu);
+}
+
 // the traffic moves; the selected tour moves and carries the eye: on board (with the pitch and the roll of the route) or behind
 // its model; the models of the other tours wait where their tour is
 void updateTours(App &app, float dt) {
@@ -174,6 +225,7 @@ void updateTours(App &app, float dt) {
             t.path.advance(t.distance, t.speed, dt, app.tourScale);
         }
         t.vehicle->setMatrix(poseOn(t.path, t.distance) * t.vehicleRest);
+        placeShadow(app, t);
     }
     for (size_t i = 0; i < app.tours.size(); i++) {
         Tour &t = app.tours[i];
@@ -195,6 +247,7 @@ void updateTours(App &app, float dt) {
             t.vehicle->setMatrix(poseOn(t.path, t.distance) * t.vehicleRest);
             // on board, the model is not seen from the inside
             t.vehicle->setMask(active && !app.chase ? 0 : 0xffffffffu);
+            placeShadow(app, t);
         }
         if (!active) {
             continue;
@@ -553,6 +606,32 @@ int main(int argc, char **argv) {
         t.place->addChild(t.line);
         std::printf("r4fly: %s: a tour of %.0f units, %s, at %.0f units a second\n", t.name.c_str(), t.path.length(), t.path.closed() ? "closed" : "open", t.path.speed);
         app.tours.push_back(std::move(t));
+    }
+
+    // the vehicles: not the ground of the shadows; their SHADOW groups taken out of the models (shared by the vehicles of the same
+    // file) and put on the ground under each vehicle
+    std::vector<std::pair<scene::Node *, scene::Node *>> takenOut;
+    for (auto *list : {&app.tours, &app.traffic}) {
+        for (Tour &t : *list) {
+            if (!t.vehicle) {
+                continue;
+            }
+            t.vehicle->setIsectMask(~GROUND_ISECT);
+            scene::NodePtr shadow;
+            scene::Node *parent = nullptr;
+            if (!findShadow(*t.vehicle, Mat4(1.0f), shadow, parent, t.toShadow)) {
+                continue;
+            }
+            t.shadow = scene::make<scene::Group>();
+            t.shadow->setName(t.name + " shadow");
+            t.shadow->addChild(shadow);
+            t.shadow->setIsectMask(0);
+            t.place->addChild(t.shadow);
+            takenOut.push_back({parent, shadow.get()});
+        }
+    }
+    for (auto [parent, shadow] : takenOut) {
+        parent->removeChild(shadow);
     }
 
     app.boundsMarker = makeBoundsMarker(renderer);
