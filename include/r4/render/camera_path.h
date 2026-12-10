@@ -27,6 +27,7 @@ public:
         float speed = 0; // units a second, from this point
         float pitch = 0; // degrees
         float roll = 0;  // degrees
+        float wait = 0;  // seconds stopped there
     };
     // straight lines through the points; the speed of the path follows the speeds of the points (the acceleration is not used)
     void setWaypoints(const std::vector<Waypoint> &points, bool closed);
@@ -61,9 +62,10 @@ public:
         float roll = 0;
     };
     Sample at(float s) const;
-    // s and the speed v after dt seconds: v goes to speed * scale with the acceleration (with waypoints: to their speed at s),
-    // s grows by v (closed, s wraps)
-    void advance(float &s, float &v, float dt, float scale = 1) const;
+    // s and the speed v after dt seconds: v goes to speed * scale with the acceleration (with waypoints: to their speed at s, at
+    // least 1 unit a second, so that a point of speed 0 is reached), s grows by v (closed, s wraps). With waypoints and pause: s
+    // stops on a point that has a wait, *pause gets the wait, and the next calls count it down before s moves again.
+    void advance(float &s, float &v, float dt, float scale = 1, float *pause = nullptr) const;
 
 private:
     std::vector<Vec3> points_;

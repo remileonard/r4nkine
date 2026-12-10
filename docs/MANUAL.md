@@ -664,7 +664,7 @@ Each node refers to meshes by index. Each mesh refers to a material by index. Th
 
 A model can also have routes and views. Only the OpenFlight loader fills them (section 7.3):
 
-- `routes`: the paths of the vehicles and of the eye. A `Route` has a name, its points (`RoutePoint`: the position, the speed in meters a second, the pitch and the roll in degrees), the node of the route and its matrix in the model (`toModel`), the node of its vehicle (`vehicle`, `-1` if none), and three flags: `host` (a path of the eye), `start` (the path at the start) and `closed` (the path loops).
+- `routes`: the paths of the vehicles and of the eye. A `Route` has a name, its points (`RoutePoint`: the position, the speed in meters a second, the pitch and the roll in degrees), the node of the route and its matrix in the model (`toModel`), the node of its vehicle (`vehicle`, `-1` if none), three flags: `host` (a path of the eye), `start` (the path at the start) and `closed` (the path loops), and `smoothTime` (the delay of the eye in the turns, in seconds). A point also has `wait`: the seconds of a stop there.
 - `views`: the views saved in the file. A `View` has a name, the eye, the heading, the pitch and the field of view.
 
 ### 7.2 Loading a model
@@ -720,12 +720,12 @@ A texture of OpenFlight can have a `.attr` file next to it (`road.rgb.attr`). Th
 - The magnify filters `ADD_DETAIL` (5) and `MODULATE_DETAIL` (6): the detail texture of the face (its record gives it next to the texture) becomes `Material::detailImage`. The detail is 16 times finer than the texture (`detailScale`), as the default level of SGI. It comes in when a texel of the texture covers more than 1 pixel on the screen, and it is complete at 16 pixels. `ADD_DETAIL` adds the grey of the detail minus 0.5 to the color; `MODULATE_DETAIL` multiplies the color by 2 x the grey (`detailModulate`). The sea of Hong Kong uses it.
 - The environment `BLEND`: it sets `Material::textureBlend`. The grey of the texture takes the color of the face to white, and the alpha of the texture multiplies the alpha. The sky of the SGI demos uses it. Other environments multiply the color by the texture.
 
-A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) takes the n first characters of the name before it in the file: `////////////////////texture/road.rgb` after `/DATABASE/hong_kong/texture/fence.int` is `/DATABASE/hong_kong/texture/road.rgb`.
+A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) is in the folder of the database: the slashes stand for the path of the database on its machine, of n characters. In `hong_kong/hk_sgi_demo.cflt`, `////////////////////texture/road.rgb` (20 slashes for `/DATABASE/hong_kong/`) is `hong_kong/texture/road.rgb`. The folder of the database is the folder of the first file, also for the files that it refers to.
 
 The OpenFlight loader reads the routes of the SGI demos. These routes are comments that start with `*PF`:
 
-- On a group: `ROUTE` makes the group a route, `HOST_RT` makes it a path of the eye, and `HOST_START` makes it the path at the start.
-- On a face of one vertex: `UNITS= MPH` (or `KTS`, `KPH`, `MPS`, `FPS`), `SPEED`, `P` (pitch), `R` (roll) and `STR` (straight). The vertex is a point of the route, not a face. A value that is not given is the value of the point before.
+- On a group: `ROUTE` makes the group a route. `HOST_START` makes it the path of the eye at the start. `HOST_RT` also makes it a path of the eye. A route without a vehicle is a path of the eye too. `SMOOTH_TIME=` gives `smoothTime`.
+- On a face of one vertex: `UNITS= MPH` (or `KNOTS`, `KPH`, `MPS`, `FPS`), `SPEED`, `P` (pitch), `R` (roll), `STR` (straight) and `WAIT` (a stop, in seconds). The vertex is a point of the route, not a face. A value that is not given is the value of the point before, but for `WAIT`.
 - An external reference in the route group is the vehicle of the route.
 
 The loader also reads the eyepoint palette (version 14.2) of the top file into `views`.
@@ -1379,7 +1379,7 @@ The class `r4::render::CameraPath` (`r4/render/camera_path.h`) reads the paths o
 
 `sample(s, point, direction)` gives the point and the direction at a distance along the path. `advance(s, v, dt)` moves the distance and the speed by a time step. A program puts the eye on the point with `Viewer::setEye`, and turns it to the direction with `Viewer::setAngles`.
 
-`setWaypoints(points, closed)` makes a path from the points of a route (`Waypoint`: the position, the speed, the pitch and the roll). Each point has its speed: `advance` uses the speed at the distance. `at(s)` gives a `Sample`: the point, the direction, the speed, the pitch and the roll, interpolated between the points.
+`setWaypoints(points, closed)` makes a path from the points of a route (`Waypoint`: the position, the speed, the pitch, the roll and the wait). Each point has its speed: `advance` uses the speed at the distance, at least 1 unit a second, so that a point of speed 0 is reached. With its argument `pause`, `advance` stops on a point that has a wait for that time. `at(s)` gives a `Sample`: the point, the direction, the speed, the pitch and the roll, interpolated between the points.
 
 ### 13.6 The orbit camera
 

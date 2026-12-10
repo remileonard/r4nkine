@@ -179,15 +179,17 @@ struct RoutePoint {
     float pitch = 0;       // degrees
     float roll = 0;        // degrees, the right side down
     bool straight = false; // STR=1
+    float wait = 0;        // seconds stopped there (WAIT=)
 };
 struct Route {
     std::string name;
-    int node = -1;       // the node of the route: its points are in its space
-    int vehicle = -1;    // the node of the model that travels it, under the route; -1: none
-    Mat4 toModel;        // from the space of the route to the space of the model
-    bool host = false;   // the eye travels it
-    bool start = false;  // the route of the start
-    bool closed = false; // its last point is its first
+    int node = -1;        // the node of the route: its points are in its space
+    int vehicle = -1;     // the node of the model that travels it, under the route; -1: none
+    Mat4 toModel;         // from the space of the route to the space of the model
+    bool host = false;    // the eye travels it: HOST_START, HOST_RT, or a route without a vehicle
+    bool start = false;   // the route of the start
+    bool closed = false;  // its last point is its first
+    float smoothTime = 0; // seconds: the eye follows the turns of the route with this delay (SMOOTH_TIME=)
     std::vector<RoutePoint> points;
 };
 // a view saved in the file (the eyepoints of OpenFlight)

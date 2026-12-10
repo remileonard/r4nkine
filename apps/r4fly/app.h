@@ -54,6 +54,11 @@ struct Tour {
     float distance = 0;   // along the path
     float speed = 0;
     float stopped = 0; // seconds at a speed of 0 at the end of an open route
+    float pause = 0;   // seconds left on a point with a wait
+    // on board: the angles of the eye (heading, pitch, roll) follow those of the route with this delay in seconds (0: at once)
+    float smoothTime = 0;
+    Vec3 angles{0.0f};
+    bool hasAngles = false;
     // the path in the world
     Mat4 toWorld() const {
         return place->matrix() * toPlace;
@@ -96,6 +101,8 @@ struct App {
             viewer.setMode(render::Viewer::Mode::FLY);
             tours[tour].speed = 0;
             tours[tour].stopped = 0;
+            tours[tour].pause = 0;
+            tours[tour].hasAngles = false;
         }
     }
     void showView(const SavedView &v) {

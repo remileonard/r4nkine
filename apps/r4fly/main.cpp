@@ -222,7 +222,7 @@ void placeShadow(App &app, Tour &t) {
 void updateTours(App &app, float dt) {
     for (Tour &t : app.traffic) {
         if (app.moveTraffic) {
-            t.path.advance(t.distance, t.speed, dt, app.tourScale);
+            t.path.advance(t.distance, t.speed, dt, app.tourScale, &t.pause);
         }
         t.vehicle->setMatrix(poseOn(t.path, t.distance) * t.vehicleRest);
         placeShadow(app, t);
@@ -231,7 +231,7 @@ void updateTours(App &app, float dt) {
         Tour &t = app.tours[i];
         const bool active = app.touring && (int)i == app.tour;
         if (active) {
-            t.path.advance(t.distance, t.speed, dt, app.tourScale);
+            t.path.advance(t.distance, t.speed, dt, app.tourScale, &t.pause);
             // an open route: at its end, or stopped there, it starts again 2 s later
             if (!t.path.closed() && (t.distance >= t.path.length() - 1e-3f || t.speed < 1e-3f)) {
                 t.stopped += dt;
@@ -265,11 +265,18 @@ void updateTours(App &app, float dt) {
             app.viewer.setAngles(axes::headingOf(look), axes::pitchOf(look), 0);
         } else {
             app.viewer.setEye(p);
-            if (t.path.hasWaypoints()) {
-                app.viewer.setAngles(axes::headingOf(d), a.pitch, a.roll);
+            const Vec3 target = t.path.hasWaypoints() ? Vec3(axes::headingOf(d), a.pitch, a.roll) : Vec3(axes::headingOf(d), axes::pitchOf(d), 0);
+            if (!t.hasAngles || t.smoothTime <= 0) {
+                t.angles = target;
+                t.hasAngles = true;
             } else {
-                app.viewer.setAngles(axes::headingOf(d), axes::pitchOf(d), 0);
+                // the delay of the route: each angle goes to its target, the heading by the short way
+                const float k = 1 - std::exp(-dt / t.smoothTime);
+                Vec3 delta = target - t.angles;
+                delta.x -= 360 * std::round(delta.x / 360);
+                t.angles += delta * k;
             }
+            app.viewer.setAngles(t.angles.x, t.angles.y, t.angles.z);
         }
     }
 }
@@ -558,12 +565,13 @@ int main(int argc, char **argv) {
             t.name = r.name.empty() ? "route" : r.name;
             std::vector<render::CameraPath::Waypoint> wp;
             for (const assets::RoutePoint &p : r.points) {
-                wp.push_back({p.position, p.speed, p.pitch, p.roll});
+                wp.push_back({p.position, p.speed, p.pitch, p.roll, p.wait});
             }
             t.path.setWaypoints(wp, r.closed);
             t.place = place;
             t.toPlace = r.toModel;
             t.start = r.start;
+            t.smoothTime = r.smoothTime;
             if (r.vehicle >= 0 && r.vehicle < (int)nodes.size()) {
                 t.vehicle = nodes[r.vehicle];
                 t.vehicleRest = t.vehicle->matrix();

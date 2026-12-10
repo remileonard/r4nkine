@@ -196,6 +196,7 @@ struct File;
 struct Shared {
     Model &model;
     int files = 0;                     // the files read: the first one gives the views
+    std::string root;                  // the folder of the first file: the root of the database
     std::map<std::string, int> refs;   // external file -> node index
     std::map<std::string, int> images; // image path -> index
     std::set<int> blendImages;         // the images of the BLEND environment
@@ -229,20 +230,17 @@ struct File {
     int nmaterials = 0;
     std::map<int, int> textures; // index -> image
     // the last file name of the file: a name of the .cflt starts with n slashes for its n first characters
-    std::string lastName;
 
     // the names of the .cflt (the compressed OpenFlight of the SGI demos) are compressed by their beginning: "////texture/a.rgb"
     // after "/db/model.flt" is "/db/texture/a.rgb". One slash is a path from the root, as in a .flt
-    std::string expandName(std::string name) {
+    // .cflt: n slashes (n of 2 or more) stand for the path of the database on its machine ("/DATABASE/macau/", n its length):
+    // the rest of the name is in the folder of the first file
+    std::string expandName(const std::string &name) const {
         size_t n = 0;
         while (n < name.size() && name[n] == '/') {
             n++;
         }
-        if (n >= 2 && n <= lastName.size()) {
-            name = lastName.substr(0, n) + name.substr(n);
-        }
-        lastName = name;
-        return name;
+        return n >= 2 ? sh.root + name.substr(n) : name;
     }
     std::map<int, bool> alphatex;
     std::vector<int> vindex;
@@ -609,12 +607,15 @@ struct File {
             r.name = model.nodes[n].name;
             r.node = n;
             r.start = w.count("HOST_START") > 0;
+            if (w.count("SMOOTH_TIME")) {
+                r.smoothTime = (float)std::atof(w.at("SMOOTH_TIME").c_str());
+            }
             routeOf[n] = (int)model.routes.size();
             model.routes.push_back(r);
         }
         auto r = routeOf.find(n);
         if (r != routeOf.end() && (w.count("HOST_RT") || w.count("HOST_START"))) {
-            model.routes[r->second].host = model.routes[r->second].host || w.count("HOST_RT") > 0;
+            model.routes[r->second].host = true;
             model.routes[r->second].start = model.routes[r->second].start || w.count("HOST_START") > 0;
         }
     }
@@ -649,6 +650,8 @@ struct File {
         number("P", pt.pitch, 1);
         number("R", pt.roll, 1);
         pt.straight = w.count("STR") && w.at("STR") != "0";
+        pt.wait = 0;
+        number("WAIT", pt.wait, 1);
         route.points.push_back(pt);
     }
 
@@ -676,6 +679,9 @@ struct File {
     int read(const std::vector<unsigned char> &data, const std::string &path) {
         size_t sl = path.find_last_of("/\\");
         dir = sl == std::string::npos ? std::string() : path.substr(0, sl + 1);
+        if (sh.files == 0) {
+            sh.root = dir;
+        }
         int root = newNode(path, -1);
         topFile = sh.files++ == 0;
         struct Level {
@@ -1049,6 +1055,8 @@ std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error) {
         }
     }
     for (Route &r : model->routes) {
+        // only the eye can travel a route without a model
+        r.host = r.host || r.vehicle < 0;
         r.toModel = Mat4(1.0f);
         for (int n = r.node; n >= 0; n = parent[n]) {
             r.toModel = model->nodes[n].local * r.toModel;

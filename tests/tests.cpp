@@ -928,6 +928,17 @@ static void testCameraPath() {
     CHECK(near(wv, 20) && near(ws, 52));
     w.setWaypoints({{{0, 0, 0}, 5}, {{10, 0, 0}, 5}, {{10, 10, 0}, 5}, {{0, 0, 0}, 5}}, true);
     CHECK(w.closed() && w.points().size() == 3 && std::fabs(w.length() - (20 + std::sqrt(200.0f))) < 1e-3f);
+    // a wait of 2 s on the point at 10: s stops there, then goes on; a speed of 0 still reaches the point
+    w.setWaypoints({{{0, 0, 0}, 50}, {{10, 0, 0}, 0, 0, 0, 2}, {{20, 0, 0}, 50}}, false);
+    float pause = 0;
+    ws = 0;
+    w.advance(ws, wv, 0.5f, 1, &pause);
+    CHECK(near(ws, 10) && near(pause, 2));
+    w.advance(ws, wv, 1.5f, 1, &pause);
+    CHECK(near(ws, 10) && wv == 0);
+    w.advance(ws, wv, 1.0f, 1, &pause);
+    w.advance(ws, wv, 0.1f, 1, &pause);
+    CHECK(ws > 10);
 
     // open: no fillet at the ends, s stops at the end
     CHECK(p.parse("line 0 0 0 10 0 0\nfillet 5\nline 10 0 0 10 10 0\n", &err) && !p.closed());

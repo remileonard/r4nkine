@@ -247,9 +247,15 @@ void CameraPath::sample(float s, Vec3 &point, Vec3 &direction) const {
     }
 }
 
-void CameraPath::advance(float &s, float &v, float dt, float scale) const {
+void CameraPath::advance(float &s, float &v, float dt, float scale, float *pause) const {
+    if (pause && *pause > 0) {
+        *pause -= dt;
+        v = 0;
+        return;
+    }
+    const float from = s;
     if (!attrs_.empty()) {
-        v = at(s).speed * scale;
+        v = std::max(at(s).speed, 1.0f) * scale;
     } else {
         const float target = speed * scale;
         const float step = acceleration > 0 ? acceleration * dt : 1e30f;
@@ -257,6 +263,18 @@ void CameraPath::advance(float &s, float &v, float dt, float scale) const {
     }
     s += v * dt;
     const float total = length();
+    // the first point with a wait between from and s (from in [0, total], s maybe past the end)
+    if (pause && !attrs_.empty() && total > 0) {
+        const float to = s;
+        for (size_t k = 0; k < attrs_.size(); k++) {
+            for (float at : {lengths_[k], lengths_[k] + total}) {
+                if (attrs_[k].wait > 0 && at > from && at <= to && at <= s) {
+                    s = at;
+                    *pause = attrs_[k].wait;
+                }
+            }
+        }
+    }
     if (closed_ && total > 0) {
         s -= total * std::floor(s / total);
     } else {
