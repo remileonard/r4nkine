@@ -154,6 +154,9 @@ enum class NodeKind {
     BILLBOARD
 };
 
+// the ISECT bit of what stops a body (the ground, the walls): an object of decor that a vehicle goes through has not it
+constexpr uint32_t ISECT_SOLID = 1u;
+
 struct Node {
     std::string name;
     NodeKind kind = NodeKind::GROUP;
@@ -162,6 +165,8 @@ struct Node {
     std::vector<int> children;
     // drawn when it meets the state of the camera
     uint32_t mask = 0xffffffffu;
+    // the ISECT mask of its scene node (r4/scene/isect.h): an OpenFlight object with *PF NO_COLL has not ISECT_SOLID
+    uint32_t isectMask = 0xffffffffu;
     int switchValue = -1;         // -1 all, -2 none
     std::vector<float> lodRanges; // child i in [ranges[i], ranges[i+1])
     Vec3 lodCenter;

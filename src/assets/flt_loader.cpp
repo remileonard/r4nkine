@@ -602,6 +602,9 @@ struct File {
     // a *PF comment of a node: ROUTE (HOST_START) makes a route of it, HOST_RT: the eye travels the route it is in
     void nodeComment(int n, const std::string &text) {
         const auto w = pfWords(text);
+        if (w.count("NO_COLL")) {
+            model.nodes[n].isectMask &= ~ISECT_SOLID;
+        }
         if (w.count("ROUTE")) {
             Route r;
             r.name = model.nodes[n].name;

@@ -187,7 +187,7 @@ bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::No
 }
 
 // the ISECT mask bit of the ground: the vehicles do not have it
-constexpr uint32_t GROUND_ISECT = 1u;
+constexpr uint32_t GROUND_ISECT = assets::ISECT_SOLID;
 
 // the shadow flat on the ground under the model, turned to its heading; hidden when nothing is under it
 void placeShadow(App &app, Tour &t) {

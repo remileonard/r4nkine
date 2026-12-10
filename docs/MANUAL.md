@@ -568,7 +568,9 @@ if (r4::scene::intersect(*root, r4::scene::ray(eye, forward, 100), hit, kPickMas
 }
 ```
 
-The example `pick` uses these queries. The ground height of the game does not use them yet (refer to [GAME_INTEGRATION.md](GAME_INTEGRATION.md)).
+The example `pick` uses these queries. The example `drive` uses them for a car: a ray down for the suspension of each wheel, and segments around the body for the walls, 1440 queries a second.
+
+The bit `assets::ISECT_SOLID` (1) marks what stops a body: the ground and the walls. A node of the model has an `isectMask`, which `Renderer::upload` gives to its scene node. An OpenFlight object with the comment `*PF NO_COLL` (decor that a vehicle goes through: buildings away from the road, trees, lamps) has not this bit, so a query with the mask `ISECT_SOLID` skips it. The ground height of the game does not use them yet (refer to [GAME_INTEGRATION.md](GAME_INTEGRATION.md)).
 
 ### 5.4 Trigger volumes
 

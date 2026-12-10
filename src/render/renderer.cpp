@@ -888,6 +888,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::N
         node->setName(n.name);
         node->setMatrix(n.local);
         node->setMask(n.mask);
+        node->setIsectMask(n.isectMask);
         nodes[i] = node;
     }
     for (size_t i = 0; i < model.nodes.size(); i++) {
