@@ -194,12 +194,29 @@ public:
     void setValue(int v) {
         value_ = v;
     }
+    // with masks, the value is a mask (words of 32 bits each, the bit i for the child i), else a child
+    void setMasks(std::vector<uint32_t> masks, int words) {
+        masks_ = std::move(masks);
+        words_ = words;
+    }
+    int maskCount() const {
+        return words_ > 0 ? (int)masks_.size() / words_ : 0;
+    }
     bool isActive(int child) const {
-        return value_ == kAll || value_ == child;
+        if (value_ == kAll) {
+            return true;
+        }
+        if (words_ > 0) {
+            const size_t w = (size_t)value_ * words_ + child / 32;
+            return value_ >= 0 && value_ < maskCount() && child < words_ * 32 && w < masks_.size() && (masks_[w] >> (child % 32) & 1u);
+        }
+        return value_ == child;
     }
 
 private:
     int value_ = kAll;
+    std::vector<uint32_t> masks_;
+    int words_ = 0;
 };
 
 // child i drawn when the distance of the eye is in [range(i), range(i + 1)): one range more than children

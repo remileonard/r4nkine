@@ -648,6 +648,22 @@ static scene::NodePtr isectGeode(const std::shared_ptr<render::GpuMesh> &mesh, c
     return g;
 }
 
+// a switch with masks (OpenFlight): the value is a mask, the bit i shows the child i
+static void testSwitchMasks() {
+    scene::Switch sw;
+    sw.setMasks({0x3fu, 0x3u, 0x0u}, 1); // a digit: 0, 1, blank
+    sw.setValue(1);
+    CHECK(sw.maskCount() == 3 && sw.isActive(0) && sw.isActive(1) && !sw.isActive(2));
+    sw.setValue(0);
+    CHECK(sw.isActive(5) && !sw.isActive(6));
+    sw.setValue(2);
+    CHECK(!sw.isActive(0));
+    sw.setValue(7);
+    CHECK(!sw.isActive(0));
+    sw.setValue(scene::Switch::kAll);
+    CHECK(sw.isActive(40));
+}
+
 static void testIsect() {
     auto cube = isectCube();
     CHECK(cube->triangles && cube->triangles->triangleCount() == 12);
@@ -1016,6 +1032,7 @@ int main(int argc, char **argv) {
     testBounds();
     testScene();
     testIsect();
+    testSwitchMasks();
     testViewer();
     testCameraPath();
     testPfi();

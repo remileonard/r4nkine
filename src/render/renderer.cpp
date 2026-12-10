@@ -860,6 +860,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::N
         if (n.kind == assets::NodeKind::SWITCH) {
             auto sw = scene::make<scene::Switch>();
             sw->setValue(n.switchValue == -1 ? scene::Switch::kAll : n.switchValue < -1 ? scene::Switch::kNone : n.switchValue);
+            sw->setMasks(n.switchMasks, n.switchWords);
             node = sw;
         } else if (n.kind == assets::NodeKind::LOD) {
             auto lod = scene::make<scene::LOD>();

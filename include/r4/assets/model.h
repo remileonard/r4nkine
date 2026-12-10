@@ -167,7 +167,11 @@ struct Node {
     uint32_t mask = 0xffffffffu;
     // the ISECT mask of its scene node (r4/scene/isect.h): an OpenFlight object with *PF NO_COLL has not ISECT_SOLID
     uint32_t isectMask = 0xffffffffu;
-    int switchValue = -1;         // -1 all, -2 none
+    int switchValue = -1; // -1 all, -2 none
+    // SWITCH with masks (OpenFlight): switchWords words for each mask, the bit i of a mask shows the child i; switchValue is
+    // then the mask shown (a digit of seven segments: a mask for each figure)
+    std::vector<uint32_t> switchMasks;
+    int switchWords = 0;
     std::vector<float> lodRanges; // child i in [ranges[i], ranges[i+1])
     Vec3 lodCenter;
     bool hasLodCenter = false;

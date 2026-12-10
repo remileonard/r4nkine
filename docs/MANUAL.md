@@ -732,6 +732,8 @@ The OpenFlight loader reads the routes of the SGI demos. These routes are commen
 
 The loader also reads the eyepoint palette (version 14.2) of the top file into `views`.
 
+A switch of OpenFlight has masks: each mask shows a set of its children (a digit of seven segments has a mask for each figure). The loader gives them in `Node::switchMasks` (`switchWords` words for each mask, the bit i for the child i) and the mask of the file in `switchValue`. `scene::Switch::setMasks` keeps them, and the value of the switch is then a mask. A DOF of OpenFlight is a group: a program finds it by its name and moves it (the marks of the map of `drive`).
+
 A group whose name starts with `templat` is not shown: it holds the drawings that the modeler put around the model (the 747 of Hong Kong has one).
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.

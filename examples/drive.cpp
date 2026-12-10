@@ -267,7 +267,9 @@ void stepCar(Car &car, r4::scene::Node &world, const Controls &in, const Setting
 // the auto pilot: it looks ahead on the route (pure pursuit) and drives at the speed that the turns ahead allow
 struct Pilot {
     r4::render::CameraPath path;
-    float s = 0; // the point of the route nearest to the car
+    float s = 0;        // the point of the route nearest to the car (it grows lap after lap)
+    float lane = 0;     // meters to the right of the route
+    float limit = 1e9f; // m/s: the speed of the car just ahead
 
     void track(Vec3 p) {
         float best = 1e30f;
@@ -300,7 +302,8 @@ struct Pilot {
         track(car.position);
         const float v = std::max(car.speed(), 0.0f);
         const float ahead = 4 + 0.25f * v; // short: a street circuit has walls
-        const Vec3 d = path.at(s + ahead).point - car.position;
+        const r4::render::CameraPath::Sample at = path.at(s + ahead);
+        const Vec3 d = at.point + glm::cross(Vec2d(at.direction), Vec3(0, 0, 1)) * lane - car.position;
         const float x = glm::dot(d, car.right());
         const float angle = std::atan2(2 * 1.95f * x, ahead * ahead); // the wheelbase: 1.95 m
         Controls c;
@@ -312,6 +315,7 @@ struct Pilot {
             const float c2 = std::max(curvature(s + k), 1e-4f);
             want = std::min(want, std::sqrt(lateral / c2 + 2 * lateral * k));
         }
+        want = std::min(want, limit);
         const float e = want - v;
         c.throttle = std::clamp(e * 0.4f, 0.0f, 1.0f);
         c.brake = v > 1 ? std::clamp(-e * 0.3f, 0.0f, 1.0f) : 0.0f; // stopped, the brake would reverse
@@ -374,10 +378,10 @@ void makeRing(r4::render::Renderer &renderer, r4::scene::Group &world, Pilot &pi
 }
 
 // a box car with four wheels, when there is no model: the body, and the front and rear wheels, each pair a group to spin
-r4::scene::NodePtr makeBoxCar(r4::render::Renderer &renderer, r4::scene::NodePtr &frontWheels, r4::scene::NodePtr &rearWheels) {
+r4::scene::NodePtr makeBoxCar(r4::render::Renderer &renderer, Vec4 color, r4::scene::NodePtr &frontWheels, r4::scene::NodePtr &rearWheels) {
     auto car = r4::scene::make<r4::scene::Group>();
     auto body = r4::scene::make<r4::scene::Geode>();
-    body->addDrawable(example::drawable(renderer, example::box({1.2f, 3.0f, 0.45f}), {0.15f, 0.3f, 0.85f, 1}));
+    body->addDrawable(example::drawable(renderer, example::box({1.2f, 3.0f, 0.45f}), color));
     body->setMatrix(r4::translate({0, 0.1f, 0.35f}));
     car->addChild(body);
     const auto tire = example::drawable(renderer, example::cylinder(0.21f, 0.21f, -0.12f, 0.12f), {0.1f, 0.1f, 0.1f, 1});
@@ -400,6 +404,213 @@ void spinWheels(const r4::scene::NodePtr &pair, const Mat4 &rest, float y, float
     if (pair) {
         pair->setMatrix(r4::translate({0, y, 0.25f}) * r4::rotate(-angle, {1, 0, 0}) * r4::translate({0, -y, -0.25f}) * rest);
     }
+}
+
+// a car of the race: its body, its pilot, its settings, its nodes
+struct Racer {
+    Car body;
+    Pilot pilot;
+    Settings settings;
+    std::shared_ptr<r4::scene::Group> place; // its matrix: the body
+    r4::scene::NodePtr frontWheels;
+    r4::scene::NodePtr rearWheels;
+    Mat4 frontRest{1.0f};
+    Mat4 rearRest{1.0f};
+    float stuck = 0;
+    float upsideDown = 0;
+
+    void reset(r4::scene::Node &world) {
+        const r4::render::CameraPath::Sample a = pilot.path.at(pilot.s);
+        const Vec3 side = glm::cross(Pilot::Vec2d(a.direction), Vec3(0, 0, 1));
+        placeCar(body, world, a.point + (glm::length(side) > 0 ? r4::normalize(side) : side) * pilot.lane, a.direction);
+    }
+    // the graph follows the body
+    void pose() {
+        place->setMatrix(body.matrix());
+        spinWheels(frontWheels, frontRest, 0.98f, body.wheels[0].spin);
+        spinWheels(rearWheels, rearRest, -0.97f, body.wheels[2].spin);
+    }
+};
+
+// two cars that touch: each is two circles (its front and its rear) of 0.8 m on the ground; they are pushed apart and bounce
+void collideCars(Car &a, Car &b, float massA, float massB) {
+    for (float ya : {0.8f, -0.8f}) {
+        for (float yb : {0.8f, -0.8f}) {
+            const Vec3 ca = a.position + a.forward() * ya;
+            const Vec3 cb = b.position + b.forward() * yb;
+            Vec3 d = cb - ca;
+            d.z = 0;
+            const float dist = glm::length(d);
+            if (dist >= 1.6f || dist < 1e-4f) {
+                continue;
+            }
+            const Vec3 n = d / dist;
+            const float push = (1.6f - dist) / (massA + massB);
+            a.position -= n * (push * massB);
+            b.position += n * (push * massA);
+            const float vn = glm::dot(b.velocity - a.velocity, n);
+            if (vn < 0) {
+                const float j = -1.3f * vn / (1 / massA + 1 / massB);
+                a.velocity -= n * (j / massA);
+                b.velocity += n * (j / massB);
+            }
+        }
+    }
+}
+
+// the instruments of the F3 simulator of Macau (models/*.flt): digits of seven segments (OpenFlight switches, a mask for each
+// figure), a bar of the rpm, the gear (auto), the time of the lap, the map with a mark for each car (DOF nodes moved on it)
+struct Hud {
+    std::shared_ptr<r4::scene::Group> root;
+    std::vector<std::shared_ptr<r4::scene::Switch>> kmh;  // the hundreds first
+    std::vector<std::shared_ptr<r4::scene::Switch>> rpm;  // the ten thousands first
+    std::vector<std::shared_ptr<r4::scene::Switch>> time; // minutes, tens of seconds, seconds, tenths
+    std::shared_ptr<r4::scene::Switch> bar;
+    std::shared_ptr<r4::scene::Switch> gear;
+    std::vector<r4::scene::NodePtr> marks; // the player, then the others
+    Vec3 worldMin{0.0f};                   // the box of the route in the world, and of the map
+    Vec3 worldMax{0.0f};
+    Vec3 mapMin{0.0f};
+    Vec3 mapMax{0.0f};
+    // a model on the screen: x from 0 left to 1 right, y from 0 bottom to 1 top, its height
+    struct Item {
+        r4::scene::NodePtr place;
+        Vec3 center;  // of its bounds
+        float radius; // of its bounds
+        Mat4 turn;    // to face the screen
+        float x, y, height;
+    };
+    std::vector<Item> items;
+
+    static std::shared_ptr<r4::scene::Switch> switchOf(const r4::scene::NodePtr &n, const char *name) {
+        return n ? std::dynamic_pointer_cast<r4::scene::Switch>(n->findChild(name)) : nullptr;
+    }
+    // a model of the instruments, its place (x from 0 left to 1 right, y from 0 bottom to 1 top) and its height on the screen
+    r4::scene::NodePtr add(r4::render::Renderer &renderer, const std::string &path, float x, float y, float height, std::shared_ptr<r4::assets::Model> *keep = nullptr) {
+        std::string error;
+        auto model = r4::assets::loadModel(path, &error);
+        if (!model) {
+            return nullptr;
+        }
+        auto node = renderer.upload(*model);
+        auto place = r4::scene::make<r4::scene::Group>();
+        place->addChild(node);
+        root->addChild(place);
+        const r4::Sphere s = node->bounds();
+        items.push_back({place, s.center, std::max(s.radius, 1e-9f), Mat4(1.0f), x, y, height});
+        if (keep) {
+            *keep = model;
+        }
+        return node;
+    }
+    bool load(r4::render::Renderer &renderer, const std::string &models, const r4::render::CameraPath &route) {
+        root = r4::scene::make<r4::scene::Group>();
+        auto k = add(renderer, models + "kmh.flt", 0.36f, 0.1f, 0.16f);
+        auto r = add(renderer, models + "rpm.flt", 0.6f, 0.11f, 0.2f);
+        auto g = add(renderer, models + "gear.flt", 0.83f, 0.1f, 0.14f);
+        auto t = add(renderer, models + "time.flt", 0.84f, 0.92f, 0.16f);
+        std::shared_ptr<r4::assets::Model> mapModel;
+        auto m = add(renderer, models + "map.flt", 0.86f, 0.62f, 0.4f, &mapModel);
+        for (const char *d : {"digit3", "digit2", "digit1"}) {
+            kmh.push_back(switchOf(k, d));
+        }
+        for (const char *d : {"digit5", "digit4", "digit3", "digit2", "digit1"}) {
+            rpm.push_back(switchOf(r, d));
+        }
+        for (const char *d : {"digit3", "digit2", "digit1", "digit0"}) {
+            time.push_back(switchOf(t, d));
+        }
+        bar = switchOf(r, "analog");
+        gear = switchOf(g, "digit1");
+        // the map lies in its XY plane: turned up to face the screen; its box and the box of the route make the scale
+        if (m) {
+            items.back().turn = r4::rotate(r4::kPi / 2, {1, 0, 0});
+            for (const char *c : {"trans", "c1", "c2", "c3", "c4"}) {
+                marks.push_back(m->findChild(c));
+            }
+            mapMin = Vec3(1e30f);
+            mapMax = Vec3(-1e30f);
+            for (const r4::assets::Mesh &mesh : mapModel->meshes) {
+                for (const r4::assets::Vertex &v : mesh.vertices) {
+                    mapMin = r4::min(mapMin, v.position);
+                    mapMax = r4::max(mapMax, v.position);
+                }
+            }
+            worldMin = Vec3(1e30f);
+            worldMax = Vec3(-1e30f);
+            for (const Vec3 &p : route.points()) {
+                worldMin = r4::min(worldMin, p);
+                worldMax = r4::max(worldMax, p);
+            }
+        }
+        return !items.empty();
+    }
+    // a mark on the map: the point of the world in the box of the map
+    Vec3 onMap(Vec3 p) const {
+        const Vec3 ws = worldMax - worldMin;
+        const Vec3 ms = mapMax - mapMin;
+        const float k = std::min(ms.x / std::max(ws.x, 1e-6f), ms.y / std::max(ws.y, 1e-6f));
+        const Vec3 wc = (worldMin + worldMax) * 0.5f;
+        const Vec3 mc = (mapMin + mapMax) * 0.5f;
+        return {mc.x + (p.x - wc.x) * k, mc.y + (p.y - wc.y) * k, 0};
+    }
+    static void digits(const std::vector<std::shared_ptr<r4::scene::Switch>> &sw, int value, bool blankZeros) {
+        for (size_t i = 0; i < sw.size(); i++) {
+            int place = 1;
+            for (size_t k = i + 1; k < sw.size(); k++) {
+                place *= 10;
+            }
+            const int figure = value / place % 10;
+            if (sw[i]) {
+                sw[i]->setValue(blankZeros && value < place && i + 1 < sw.size() ? 10 : figure);
+            }
+        }
+    }
+    void update(float speed, int gearIndex, float rpmValue, float lapSeconds, const std::vector<Vec3> &cars) {
+        digits(kmh, (int)std::min(std::fabs(speed) * 3.6f, 999.0f), true);
+        digits(rpm, (int)std::min(rpmValue, 99999.0f), true);
+        if (bar) {
+            bar->setValue(std::clamp((int)(rpmValue / 8000 * 24), 0, 24));
+        }
+        if (gear) {
+            gear->setValue(10 + gearIndex); // the masks of the automatic gearbox: 10 R, 11 to 16 the gears, 17 N
+        }
+        const int tenths = (int)(lapSeconds * 10);
+        const int value = std::min(tenths / 600, 9) * 1000 + tenths / 10 % 60 * 10 + tenths % 10;
+        digits(time, value, false);
+        for (size_t i = 0; i < marks.size() && i < cars.size(); i++) {
+            if (marks[i]) {
+                marks[i]->setMatrix(r4::translate(onMap(cars[i])));
+            }
+        }
+    }
+    // the camera of the screen: x from 0 to aspect, y (the Z of the models) from 0 to 1, looking at +Y; the items in place
+    void layout(r4::render::Camera &camera, float aspect) {
+        for (const Item &it : items) {
+            const float k = it.height / (2 * it.radius);
+            it.place->setMatrix(r4::translate({it.x * aspect, 0, it.y}) * r4::scale({k, k, k}) * it.turn * r4::translate(-it.center));
+        }
+        camera.position = {0, -1, 0};
+        camera.view = glm::lookAt(Vec3(0, -1, 0), Vec3(0, 0, 0), Vec3(0, 0, 1));
+        camera.projection = glm::ortho(0.0f, aspect, 0.0f, 1.0f, 0.01f, 10.0f);
+        camera.znear = 0.01f;
+        camera.zfar = 10;
+    }
+};
+
+// the gear of an automatic gearbox of 6 speeds and the rpm, from the speed (m/s); -1 reverse
+void gearbox(float speed, int &gear, float &rpm) {
+    const float top[6] = {19, 29, 39, 49, 58, 75}; // m/s at 7000 rpm in each gear
+    if (speed < -0.5f) {
+        gear = -1;
+        rpm = 1500 + 7000 * -speed / top[0];
+        return;
+    }
+    gear = 1;
+    while (gear < 6 && speed > top[gear - 1] * 0.95f) {
+        gear++;
+    }
+    rpm = std::max(1500.0f, 7000 * speed / top[gear - 1]);
 }
 
 } // namespace
@@ -426,15 +637,10 @@ int main(int argc, char **argv) {
     auto world = r4::scene::make<r4::scene::Group>();
     root->addChild(world);
 
-    // the circuit, its route and its car; else the ring and the box car
-    Pilot pilot;
-    r4::scene::NodePtr car;
-    r4::scene::NodePtr frontWheels;
-    r4::scene::NodePtr rearWheels;
+    // the circuit and its route; else the ring
+    r4::render::CameraPath route;
     std::string error;
-    std::shared_ptr<r4::assets::Model> circuit;
-    // the file: the first argument that is not an option (-frames N)
-    std::string file;
+    std::string file; // the first argument that is not an option (-frames N)
     for (int i = 1; i < argc; i++) {
         if (std::string(argv[i]) == "-frames") {
             i++;
@@ -443,8 +649,9 @@ int main(int argc, char **argv) {
             break;
         }
     }
+    std::string models; // the folder of the cars and of the instruments
     if (!file.empty()) {
-        circuit = r4::assets::loadModel(file, &error);
+        auto circuit = r4::assets::loadModel(file, &error);
         if (!circuit) {
             std::fprintf(stderr, "drive: %s\n", error.c_str());
             return 1;
@@ -456,42 +663,61 @@ int main(int argc, char **argv) {
                 for (const r4::assets::RoutePoint &p : r.points) {
                     points.push_back({r4::transformPoint(r.toModel, p.position), p.speed});
                 }
-                pilot.path.setWaypoints(points, r.closed);
+                route.setWaypoints(points, r.closed);
                 break;
             }
         }
         const size_t slash = file.find_last_of("/\\");
-        const std::string dir = slash == std::string::npos ? "" : file.substr(0, slash + 1);
-        if (auto carModel = r4::assets::loadModel(dir + "models/car2.flt", &error)) {
-            car = renderer.upload(*carModel);
-            frontWheels = car->findChild("g15");
-            rearWheels = car->findChild("g16");
-        }
+        models = (slash == std::string::npos ? "" : file.substr(0, slash + 1)) + "models/";
     } else {
-        makeRing(renderer, *world, pilot);
+        Pilot ring;
+        makeRing(renderer, *world, ring);
+        route = ring.path;
     }
-    if (pilot.path.empty()) {
+    if (route.empty()) {
         std::vector<r4::render::CameraPath::Waypoint> line = {{{0, 0, 0}, 30}, {{0, 1000, 0}, 30}};
-        pilot.path.setWaypoints(line, false);
+        route.setWaypoints(line, false);
     }
-    if (!car) {
-        car = makeBoxCar(renderer, frontWheels, rearWheels);
-    }
-    const Mat4 frontRest = frontWheels ? frontWheels->matrix() : Mat4(1.0f);
-    const Mat4 rearRest = rearWheels ? rearWheels->matrix() : Mat4(1.0f);
-    auto carPlace = r4::scene::make<r4::scene::Group>();
-    carPlace->addChild(car);
-    carPlace->setIsectMask(0); // the car never hits itself
-    root->addChild(carPlace);
 
-    Settings settings;
-    Car body;
-    setupCar(body, settings);
-    auto reset = [&]() {
-        const r4::render::CameraPath::Sample a = pilot.path.at(pilot.s);
-        placeCar(body, *world, a.point, a.direction);
-    };
-    reset();
+    // the player (car2 of Macau) at the back of the grid, the others (car3, car4) ahead of it, in two lanes; each its own copy
+    // of its model, so that its wheels spin on their own
+    const char *carFiles[5] = {"car2.flt", "car3.flt", "car4.flt", "car3.flt", "car4.flt"};
+    const Vec4 colors[5] = {{0.15f, 0.3f, 0.85f, 1}, {0.85f, 0.2f, 0.15f, 1}, {0.95f, 0.8f, 0.1f, 1}, {0.2f, 0.7f, 0.3f, 1}, {0.9f, 0.9f, 0.9f, 1}};
+    std::vector<Racer> racers(5);
+    for (size_t i = 0; i < racers.size(); i++) {
+        Racer &rc = racers[i];
+        r4::scene::NodePtr car;
+        if (!models.empty()) {
+            if (auto m = r4::assets::loadModel(models + carFiles[i], &error)) {
+                car = renderer.upload(*m);
+                rc.frontWheels = car->findChild("g15");
+                rc.rearWheels = car->findChild("g16");
+            }
+        }
+        if (!car) {
+            car = makeBoxCar(renderer, colors[i], rc.frontWheels, rc.rearWheels);
+        }
+        rc.frontRest = rc.frontWheels ? rc.frontWheels->matrix() : Mat4(1.0f);
+        rc.rearRest = rc.rearWheels ? rc.rearWheels->matrix() : Mat4(1.0f);
+        rc.place = r4::scene::make<r4::scene::Group>();
+        rc.place->addChild(car);
+        rc.place->setIsectMask(0); // the cars are not ground nor walls
+        root->addChild(rc.place);
+        rc.pilot.path = route;
+        rc.pilot.s = 9.0f * (float)i;
+        rc.pilot.lane = i % 2 ? 1.2f : -1.2f;
+        // the others are a little slower, each its own pace
+        rc.settings.grip = i == 0 ? 1.6f : 1.45f + 0.04f * (float)i;
+        setupCar(rc.body, rc.settings);
+        rc.reset(*world);
+    }
+    racers[0].pilot.lane = 0;
+    racers[0].reset(*world);
+    Racer &player = racers[0];
+
+    Hud hud;
+    const bool hasHud = !models.empty() && hud.load(renderer, models, route);
+    r4::render::Camera hudCamera;
 
     r4::render::Viewer viewer;
     viewer.world = world.get();
@@ -501,13 +727,17 @@ int main(int argc, char **argv) {
     bool autoPilot = true;
     bool cockpit = false;
     bool showGui = true;
-    Vec3 chaseEye = body.position - body.forward() * 7.0f + Vec3(0, 0, 2.5f);
-    float upsideDown = 0;
-    float stuck = 0;
+    bool showHud = true;
+    bool others = true;
+    Vec3 chaseEye = player.body.position - player.body.forward() * 7.0f + Vec3(0, 0, 2.5f);
     float accumulator = 0;
     double physicsMs = 0;
     double renderMs = 0;
     int steps = 0;
+    int queries = 0;
+    float lapStart = player.pilot.s;
+    float lapTime = 0;
+    float lastLap = 0;
 
     auto last = std::chrono::steady_clock::now();
     while (win.poll([&](const SDL_Event &e) {
@@ -519,9 +749,12 @@ int main(int argc, char **argv) {
             case SDL_SCANCODE_C:
                 cockpit = !cockpit;
                 break;
+            case SDL_SCANCODE_H:
+                showHud = !showHud;
+                break;
             case SDL_SCANCODE_R:
-                pilot.track(body.position);
-                reset();
+                player.pilot.track(player.body.position);
+                player.reset(*world);
                 break;
             default:
                 if (e.key.keysym.sym == SDLK_F1) {
@@ -535,7 +768,7 @@ int main(int argc, char **argv) {
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
 
-        // ---- the app: the controls, then the physics at its fixed step (ISECT inside)
+        // ---- the app: the controls, then the physics of the cars at its fixed step (ISECT inside), the contacts of the cars
         Controls in;
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
         in.throttle = keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W] ? 1.0f : 0.0f;
@@ -553,36 +786,67 @@ int main(int argc, char **argv) {
             autoPilot = false; // the driver takes over
         }
         const auto t0 = std::chrono::steady_clock::now();
+        const size_t count = others ? racers.size() : 1;
         accumulator += dt;
         steps = 0;
+        queries = 0;
         while (accumulator >= kStep && steps < 8) {
-            const Controls c = autoPilot ? pilot.drive(body, settings) : in;
-            stepCar(body, *world, c, settings, kStep);
+            for (size_t i = 0; i < count; i++) {
+                Racer &rc = racers[i];
+                // a pilot slows down behind a car in its way: closer than 25 m ahead, in its lane
+                rc.pilot.limit = 1e9f;
+                for (size_t j = 0; j < count; j++) {
+                    const Vec3 d = racers[j].body.position - rc.body.position;
+                    const float ahead = glm::dot(d, rc.body.forward());
+                    if (j != i && ahead > 2 && ahead < 25 && std::fabs(glm::dot(d, rc.body.right())) < 1.8f) {
+                        rc.pilot.limit = std::min(rc.pilot.limit, std::max(racers[j].body.speed(), 0.0f) + (ahead - 8) * 0.5f);
+                    }
+                }
+                const Controls c = i > 0 || autoPilot ? rc.pilot.drive(rc.body, rc.settings) : in;
+                stepCar(rc.body, *world, c, rc.settings, kStep);
+                queries += rc.body.queries;
+            }
+            for (size_t i = 0; i < count; i++) {
+                for (size_t j = i + 1; j < count; j++) {
+                    collideCars(racers[i].body, racers[j].body, racers[i].settings.mass, racers[j].settings.mass);
+                }
+            }
             accumulator -= kStep;
             steps++;
         }
         accumulator = std::min(accumulator, kStep);
-        // upside down for 2 s, or fallen: back on the route
-        upsideDown = body.up().z < 0.3f ? upsideDown + dt : 0;
-        // the auto pilot against a wall for 2 s: on the route, a little ahead
-        stuck = autoPilot && std::fabs(body.speed()) < 0.5f ? stuck + dt : 0;
-        if (upsideDown > 2 || stuck > 2 || body.position.z < pilot.path.at(pilot.s).point.z - 100) {
-            pilot.track(body.position);
-            pilot.s += stuck > 2 ? 5 : 0;
-            reset();
-            upsideDown = stuck = 0;
+        for (size_t i = 0; i < count; i++) {
+            Racer &rc = racers[i];
+            const bool piloted = i > 0 || autoPilot;
+            // upside down for 2 s, fallen, or a pilot against a wall for 2 s: back on the route (a little ahead)
+            rc.upsideDown = rc.body.up().z < 0.3f ? rc.upsideDown + dt : 0;
+            rc.stuck = piloted && std::fabs(rc.body.speed()) < 0.5f ? rc.stuck + dt : 0;
+            if (rc.upsideDown > 2 || rc.stuck > 2 || rc.body.position.z < rc.pilot.path.at(rc.pilot.s).point.z - 100) {
+                rc.pilot.track(rc.body.position);
+                rc.pilot.s += rc.stuck > 2 ? 5 : 0;
+                rc.reset(*world);
+                rc.upsideDown = rc.stuck = 0;
+            }
+            if (!piloted) {
+                rc.pilot.track(rc.body.position);
+            }
+            rc.pose();
+            rc.place->setMask(i < count ? 0xffffffffu : 0);
         }
-        if (!autoPilot) {
-            pilot.track(body.position);
+        for (size_t i = count; i < racers.size(); i++) {
+            racers[i].place->setMask(0);
+        }
+        // the lap of the player: the route once more
+        lapTime += dt;
+        if (route.closed() && player.pilot.s - lapStart >= route.length()) {
+            lapStart += route.length();
+            lastLap = lapTime;
+            lapTime = 0;
         }
         physicsMs = physicsMs * 0.9 + 0.1 * std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-        // the graph follows the physics: the car, its wheels
-        carPlace->setMatrix(body.matrix());
-        spinWheels(frontWheels, frontRest, 0.98f, body.wheels[0].spin);
-        spinWheels(rearWheels, rearRest, -0.97f, body.wheels[2].spin);
-
         // ---- the camera: behind the car (it follows with a delay), or the head of the driver
+        const Car &body = player.body;
         if (cockpit) {
             viewer.setEye(r4::transformPoint(body.matrix(), {0, 0.15f, 0.85f}));
             const Vec3 f = body.forward();
@@ -596,33 +860,58 @@ int main(int argc, char **argv) {
             viewer.setAngles(r4::axes::headingOf(look), r4::axes::pitchOf(look), 0);
         }
 
+        // ---- the instruments
+        int gear;
+        float rpm;
+        gearbox(body.speed(), gear, rpm);
+        if (hasHud) {
+            std::vector<Vec3> cars;
+            for (size_t i = 0; i < racers.size(); i++) {
+                cars.push_back(i < count ? racers[i].body.position : Vec3(1e9f));
+            }
+            hud.update(body.speed(), gear < 0 ? 0 : gear, rpm, lapTime, cars);
+        }
+
         if (showGui) {
             r4::ui::Context &gui = win.beginGui();
             gui.beginPanel("drive", {0, 0, 270, (float)win.pointHeight}, "drive");
-            gui.message("arrows or W A S D: drive\nM: auto pilot, C: camera\nR: back on the route, F1: panel");
-            char text[160];
-            std::snprintf(text, sizeof text, "%.0f km/h   %s", std::fabs(body.speed()) * 3.6f, autoPilot ? "auto pilot" : "driver");
+            gui.message("arrows or W A S D: drive\nM: auto pilot, C: camera, H: instruments\nR: back on the route, F1: panel");
+            char text[200];
+            std::snprintf(text, sizeof text, "%.0f km/h  gear %d  %.0f rpm  %s\nlap %.1f s, last %.1f s", std::fabs(body.speed()) * 3.6f, gear, rpm, autoPilot ? "auto pilot" : "driver", lapTime, lastLap);
             gui.message(text);
             gui.toggle("Auto Pilot (M)", autoPilot);
             gui.toggle("Cockpit (C)", cockpit);
-            gui.slider("Power (kW)", settings.power, 40, 400, "%.0f");
-            gui.slider("Grip", settings.grip, 0.5f, 2.5f, "%.2f");
-            gui.slider("Downforce (Cl A)", settings.downforceArea, 0, 5, "%.1f");
-            gui.slider("Steering (rad)", settings.maxSteer, 0.1f, 0.6f, "%.2f");
+            gui.toggle("Instruments (H)", showHud);
+            gui.toggle("The Other Cars", others);
+            gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
+            gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
+            gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
+            gui.slider("Steering (rad)", player.settings.maxSteer, 0.1f, 0.6f, "%.2f");
             if (gui.button("Back on the Route (R)")) {
-                pilot.track(body.position);
-                reset();
+                player.pilot.track(body.position);
+                player.reset(*world);
             }
-            std::snprintf(text, sizeof text, "app: %d steps of %.1f ms\n  physics + ISECT %.2f ms\n  %d queries a step, %d walls\nrender: %.2f ms", steps, kStep * 1000, physicsMs, body.queries, body.contacts, renderMs);
+            std::snprintf(text, sizeof text, "app: %d steps of %.1f ms, %zu cars\n  physics + ISECT %.2f ms\n  %d queries a step, %d walls\nrender: %.2f ms", steps, kStep * 1000, count, physicsMs, steps ? queries / steps : 0, body.contacts, renderMs);
             gui.message(text);
             gui.endPanel();
             win.endGui();
         }
 
-        // ---- the rendering
+        // ---- the rendering: the scene, then the instruments over it (no clear, unlit, an orthographic camera)
         const auto t1 = std::chrono::steady_clock::now();
-        viewer.apply(camera, win.height > 0 ? (float)win.width / win.height : 1);
+        const float aspect = win.height > 0 ? (float)win.width / win.height : 1;
+        viewer.apply(camera, aspect);
         renderer.render(*root, camera, 0, 0, win.width, win.height);
+        if (hasHud && showHud) {
+            hud.layout(hudCamera, aspect);
+            r4::render::RenderOptions &o = renderer.options();
+            const r4::render::RenderOptions keep = o;
+            o.clear = false;
+            o.lighting = false;
+            o.shadows = false;
+            renderer.render(*hud.root, hudCamera, 0, 0, win.width, win.height);
+            o = keep;
+        }
         if (showGui) {
             win.drawGui();
         }

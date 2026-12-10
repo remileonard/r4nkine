@@ -43,6 +43,7 @@ enum LightMode {
 enum {
     OP_HEADER = 1,
     OP_GROUP = 2,
+    OP_DOF = 14,
     OP_OLD_LOD = 3,
     OP_OBJECT = 4,
     OP_FACE = 5,
@@ -56,6 +57,7 @@ enum {
     OP_COLOR_PALETTE = 32,
     OP_MATRIX = 49,
     OP_EXTREF = 63,
+    OP_SWITCH = 96,
     OP_TEXTURE = 64,
     OP_MATERIAL_TABLE = 66,
     OP_VERTEX_PALETTE = 67,
@@ -783,6 +785,8 @@ struct File {
                 break;
             case OP_GROUP:
             case OP_OBJECT:
+            case OP_DOF:
+            case OP_SWITCH:
             case OP_LOD:
             case OP_OLD_LOD:
             case OP_EXTREF: {
@@ -796,6 +800,20 @@ struct File {
                 }
                 int n = newNode(name, parent);
                 int child = n;
+                if (op == OP_SWITCH && len >= 28) {
+                    // the mask shown, the count of the masks, the words of a mask, then the masks
+                    Node &sn = model.nodes[n];
+                    const int words = sbe32(r + 24);
+                    const int count = sbe32(r + 20);
+                    if (words > 0 && count > 0 && 28 + 4 * words * count <= len) {
+                        sn.kind = NodeKind::SWITCH;
+                        sn.switchValue = sbe32(r + 16);
+                        sn.switchWords = words;
+                        for (int k = 0; k < words * count; k++) {
+                            sn.switchMasks.push_back(be32(r + 28 + 4 * k));
+                        }
+                    }
+                }
                 if (op == OP_EXTREF) {
                     // the model that travels a route
                     auto rt = routeOf.find(n);
