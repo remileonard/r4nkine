@@ -52,6 +52,8 @@ struct Settings {
     float dragArea = 0.9f;      // m2, Cd x area
     float downforceArea = 2.0f; // m2, Cl x area
     float maxSteer = 0.35f;     // radians, at a low speed
+    // the drive of a rear wheel that slides across (past the peak slip) goes down, to half of it
+    bool tractionControl = true;
 };
 
 struct Wheel {
@@ -69,6 +71,7 @@ struct Car {
     Vec3 velocity{0.0f};
     Vec3 spin{0.0f};               // the angular velocity, radians a second
     float steer = 0;               // radians, of the front wheels
+    float drift = 0;               // radians: the angle of the velocity to the right of the nose (the slip of the body)
     Vec3 centerOfMass{0, 0, 0.3f}; // in the model (its origin on the ground)
     Mat3 inverseInertia{1.0f};     // in the car
     Wheel wheels[4];
@@ -139,9 +142,17 @@ void stepCar(Car &car, r4::scene::Node &world, const Controls &in, const Setting
     const float along = car.speed();
     car.queries = 0;
 
-    // the steering goes to its target at 2 radians a second; less of it at a speed
-    const float target = in.steer * set.maxSteer / (1 + std::fabs(along) / 25);
-    car.steer += std::clamp(target - car.steer, -2 * h, 2 * h);
+    // the drift: the velocity to the right of the nose (0 when slow)
+    const float speed2d = std::hypot(glm::dot(car.velocity, fwd), glm::dot(car.velocity, right));
+    car.drift = speed2d > 2 ? std::atan2(glm::dot(car.velocity, right), along) : 0;
+
+    // the steering goes to its target at 3 radians a second. At a speed less of it (a help on the straights); but a counter steer
+    // (against the drift) goes up to the drift and 3 degrees: it puts the front wheels back along the way the car goes
+    const float help = set.maxSteer / (1 + std::fabs(along) / 25);
+    const bool counter = in.steer * car.drift < 0;
+    const float limit = counter ? std::min(set.maxSteer, std::max(help, std::fabs(car.drift) + 0.05f)) : help;
+    const float target = in.steer * limit;
+    car.steer += std::clamp(target - car.steer, -3 * h, 3 * h);
 
     // the drive of the rear wheels: the power, or the grip at a low speed; down when stopped: reverse
     float drive = in.throttle * std::min(set.maxDrive, set.power * 1000 / std::max(std::fabs(along), 1.0f));
@@ -188,7 +199,9 @@ void stepCar(Car &car, r4::scene::Node &world, const Controls &in, const Setting
         float lateral = -set.grip * load * std::clamp(slip / set.peakSlip, -1.0f, 1.0f);
         float longitudinal = -vl * 15; // the rolling
         if (!w.front) {
-            longitudinal += drive / 2;
+            // the traction control: less drive as the tire slides across past its peak
+            const float over = std::clamp((std::fabs(slip) - set.peakSlip) / set.peakSlip, 0.0f, 1.0f);
+            longitudinal += drive / 2 * (set.tractionControl ? 1 - 0.5f * over : 1.0f);
         }
         longitudinal -= brake * set.grip * set.mass * kGravity / 4 * std::clamp(vl / 0.5f, -1.0f, 1.0f);
         // the circle of the grip
@@ -738,6 +751,8 @@ int main(int argc, char **argv) {
     float lapStart = player.pilot.s;
     float lapTime = 0;
     float lastLap = 0;
+    float throttleKey = 0; // the pedals of the keyboard, 0 to 1
+    float brakeKey = 0;
 
     auto last = std::chrono::steady_clock::now();
     while (win.poll([&](const SDL_Event &e) {
@@ -771,8 +786,13 @@ int main(int argc, char **argv) {
         // ---- the app: the controls, then the physics of the cars at its fixed step (ISECT inside), the contacts of the cars
         Controls in;
         const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-        in.throttle = keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W] ? 1.0f : 0.0f;
-        in.brake = keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S] ? 1.0f : 0.0f;
+        // the keys of the pedals go down in 0.3 s and up in 0.1 s, as a foot
+        const bool gas = keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W];
+        const bool stop = keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S];
+        throttleKey += std::clamp((gas ? 1.0f : 0.0f) - throttleKey, -dt / 0.1f, dt / 0.3f);
+        brakeKey += std::clamp((stop ? 1.0f : 0.0f) - brakeKey, -dt / 0.1f, dt / 0.3f);
+        in.throttle = throttleKey;
+        in.brake = brakeKey;
         in.steer = (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D] ? 1.0f : 0.0f);
         if (pad) {
             const float x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
@@ -782,7 +802,7 @@ int main(int argc, char **argv) {
             in.throttle = std::max(in.throttle, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.0f);
             in.brake = std::max(in.brake, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.0f);
         }
-        if (in.throttle > 0 || in.brake > 0 || in.steer != 0) {
+        if (gas || stop || in.steer != 0 || in.throttle > 0.05f || in.brake > 0.05f) {
             autoPilot = false; // the driver takes over
         }
         const auto t0 = std::chrono::steady_clock::now();
@@ -876,13 +896,14 @@ int main(int argc, char **argv) {
             r4::ui::Context &gui = win.beginGui();
             gui.beginPanel("drive", {0, 0, 270, (float)win.pointHeight}, "drive");
             gui.message("arrows or W A S D: drive\nM: auto pilot, C: camera, H: instruments\nR: back on the route, F1: panel");
-            char text[200];
-            std::snprintf(text, sizeof text, "%.0f km/h  gear %d  %.0f rpm  %s\nlap %.1f s, last %.1f s", std::fabs(body.speed()) * 3.6f, gear, rpm, autoPilot ? "auto pilot" : "driver", lapTime, lastLap);
+            char text[256];
+            std::snprintf(text, sizeof text, "%.0f km/h  gear %d  %.0f rpm  %s\nlap %.1f s, last %.1f s\ndrift %.0f deg, steer %.0f deg", std::fabs(body.speed()) * 3.6f, gear, rpm, autoPilot ? "auto pilot" : "driver", lapTime, lastLap, r4::degrees(body.drift), r4::degrees(body.steer));
             gui.message(text);
             gui.toggle("Auto Pilot (M)", autoPilot);
             gui.toggle("Cockpit (C)", cockpit);
             gui.toggle("Instruments (H)", showHud);
             gui.toggle("The Other Cars", others);
+            gui.toggle("Traction Control", player.settings.tractionControl);
             gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
             gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
             gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
