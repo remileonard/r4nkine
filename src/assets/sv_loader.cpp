@@ -112,16 +112,18 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
 
     std::map<int, Material> materialDefs;
     std::map<int, int> textureDefs; // id -> image, -1: not found
-    std::map<std::tuple<int, int, bool>, int> materials;
+    std::map<std::tuple<int, int, bool, bool>, int> materials;
     int currentMaterial = -1;
     int currentTexture = -1;
-    bool backface = false; // on: the back faces are shown (the wheels and the roof of flint.sv face inward)
+    bool backface = false;        // on: the back faces are shown (the wheels and the roof of flint.sv face inward)
+    bool backfaceDefault = false; // "backface" before the models: for all of them (x29.sv)
+    bool transparent = false;     // "transparent 1": the canopy of x29.sv, seen through
     int node = -1;
     std::map<int, int> meshOf; // material -> mesh, in the current model
 
     auto materialIndex = [&](bool textured) {
         const int tex = textured ? currentTexture : -1;
-        const auto key = std::make_tuple(currentMaterial, tex, backface);
+        const auto key = std::make_tuple(currentMaterial, tex, backface, transparent);
         auto it = materials.find(key);
         if (it != materials.end()) {
             return it->second;
@@ -141,6 +143,10 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
             }
         }
         m.doubleSided = backface;
+        if (transparent) {
+            m.alpha = AlphaMode::BLEND;
+            m.diffuse.w = 0.5f;
+        }
         const int index = (int)model->materials.size();
         model->materials.push_back(m);
         materials[key] = index;
@@ -205,9 +211,24 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
             std::string v;
             words >> v;
             backface = v == "on";
+            if (node < 0) {
+                backfaceDefault = backface;
+            }
+        } else if (kw == "transparent") {
+            int v = 0;
+            words >> v;
+            transparent = v != 0;
+        } else if (kw == "trans_init" && node >= 0) {
+            // the model moved from where it is modeled (the head of the pilot of x29.sv, a sphere at the origin)
+            Vec3 t(0.0f);
+            words >> t.x >> t.y >> t.z;
+            model->nodes[node].local = translate(t) * model->nodes[node].local;
         } else if (kw == "model") {
             std::string name;
             words >> name;
+            if (name.size() >= 2 && name.front() == '\'' && name.back() == '\'') {
+                name = name.substr(1, name.size() - 2);
+            }
             Node n;
             n.name = name;
             node = (int)model->nodes.size();
@@ -215,7 +236,8 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
             model->nodes[0].children.push_back(node);
             meshOf.clear();
             currentMaterial = currentTexture = -1;
-            backface = false;
+            backface = backfaceDefault;
+            transparent = false;
         } else if (kw == "endmodel") {
             node = -1;
         } else if (kw == "poly3dn" || kw == "poly3d") {
@@ -285,7 +307,8 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
                 mesh.indices.push_back(base + (uint32_t)i);
             }
         }
-        // light: the lights of the viewer, not of the model; concave: every polygon is cut by ears
+        // light, background_color, window, eye_distance: the viewer, not the model; concave: every polygon is cut by ears;
+        // origin: the pivot of a model (its points are in the frame of the file); environment_map: a reflection, not read
     }
     for (Mesh &m : model->meshes) {
         m.computeBounds();
