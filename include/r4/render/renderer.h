@@ -71,6 +71,8 @@ struct Environment {
     float fogStart = 100;
     float fogEnd = 1000;
     float time = 0; // seconds, for the animated textures
+    // multiplies the emission of the materials: 0 none, 1 as the files give it (the self-lit facades of the town of perfly)
+    float emission = 1;
     // what the PBR materials reflect (Material::roughness >= 0): a sky over the horizon, a ground under it, along the up axis
     Vec3 envSky{0.32f, 0.46f, 0.72f};
     Vec3 envHorizon{0.86f, 0.88f, 0.92f};

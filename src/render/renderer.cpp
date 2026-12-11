@@ -30,7 +30,7 @@ struct FrameBlock {
     float lightViewProj[16]; // world to the shadow map
     float shadowParams[4];   // enabled, normal offset (world), depth bias, strength of the unlit
     float shadowParams2[4];  // a texel of the map (uv)
-    float time[4];           // seconds
+    float time[4];           // seconds, the scale of the emission
     float envSky[4];         // the environment of the PBR materials
     float envHorizon[4];
     float envGround[4];
@@ -211,7 +211,9 @@ vec3 seenNormal() {
         return normalize(faceDirection);
     }
     vec3 n = normalize(vNormal);
-    if (dot(faceDirection, faceDirection) > 0.0 && dot(n, faceDirection) < 0.0) {
+    // the normal of the vertices turned to the eye when it clearly faces away; a normal along the face (a lattice of quads with
+    // the normals up) keeps its way, else its sign would change from a pixel to the next
+    if (dot(faceDirection, faceDirection) > 0.0 && dot(n, normalize(faceDirection)) < -0.05) {
         n = -n;
     }
     return n;
@@ -410,7 +412,7 @@ void main() {
         }
         vec3 l = lightDirection.xyz;
         vec3 v = normalize(-vPosition);
-        vec3 glow = emissive.rgb * texture(emissiveMap, uv).rgb * (pbr.w > 0.5 ? texel : vec3(1.0));
+        vec3 glow = emissive.rgb * texture(emissiveMap, uv).rgb * (pbr.w > 0.5 ? texel : vec3(1.0)) * time.y;
         float nl = max(dot(n, l), 0.0) * shadow;
         float spec = 0.0;
         if (nl > 0.0 && specular.w > 0.0) {
@@ -1315,6 +1317,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     fb.fogParams[1] = env_.fogEnd;
     fb.fogParams[2] = env_.fog ? 1.0f : 0.0f;
     fb.time[0] = env_.time;
+    fb.time[1] = env_.emission;
     copyVec(fb.envSky, env_.envSky, 1);
     copyVec(fb.envHorizon, env_.envHorizon, 1);
     copyVec(fb.envGround, env_.envGround, 1);

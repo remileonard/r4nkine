@@ -253,6 +253,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         g.slider("Sun Azimuth", app.lightAzimuth, -180, 180, "%.0f", false, !app.headlight);
         g.slider("Sun Elevation", app.lightElevation, -89, 89, "%.0f", false, !app.headlight);
         g.color("Light Color", env.lightColor);
+        g.slider("Emission", env.emission, 0, 1, "%.2f");
         g.color("Ambient", env.ambient);
     }
     if (g.section("Environment", app.openEnv)) {

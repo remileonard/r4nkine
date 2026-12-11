@@ -1515,7 +1515,7 @@ The other options of `cmdline` (`-E`, `-l`, `-g`, `-N`, `-L`...) are read and no
 The left panel has these sections:
 
 - **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views. It also has the tours: the menu of the tours, **Fly** or **Stop**, the speed, the lines of the paths, the eye behind the model of the tour or on board, the traffic (the routes that are not paths of the eye: their models move on their routes), and the buttons of the views saved in the file. The group `SHADOW` of the model of a route (a flat shape under the wheels) goes on the ground under the model at each frame: a ray of ISECT finds the ground, and the shadow turns to the heading of the model.
-- **Lighting** sets the light and its color.
+- **Lighting** sets the light and its color, and **Emission**: it multiplies the emission of all the materials (0 none, 1 as the files give it; `Environment::emission`). The town of perfly makes its facades and the canopy of its gas station self-lit: a lower emission shows them lit by the sun.
 - **Environment** sets the background and the fog.
 - **Rendering** sets the lines, the textures and the state mask.
 - **Culling** sets the frustum culling, the freezing of the culling and the LOD scale.
