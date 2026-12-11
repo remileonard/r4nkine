@@ -692,7 +692,7 @@ static void testSuperViewer() {
             up = up && n.z > 0;
         }
         CHECK(mesh.indices.size() == 12 && near(area, 3) && up);
-        CHECK(!m->materials[mesh.material].doubleSided && near(m->materials[mesh.material].diffuse.x, 0.8f));
+        CHECK(m->materials[mesh.material].doubleSided && near(m->materials[mesh.material].diffuse.x, 0.8f));
     }
     fs::remove(file);
 }

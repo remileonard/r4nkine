@@ -115,7 +115,7 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
     std::map<std::tuple<int, int, bool>, int> materials;
     int currentMaterial = -1;
     int currentTexture = -1;
-    bool backface = false; // on: the back faces are culled
+    bool backface = false; // on: the back faces are shown (the wheels and the roof of flint.sv face inward)
     int node = -1;
     std::map<int, int> meshOf; // material -> mesh, in the current model
 
@@ -140,7 +140,7 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
                 m.alpha = AlphaMode::MASK;
             }
         }
-        m.doubleSided = !backface;
+        m.doubleSided = backface;
         const int index = (int)model->materials.size();
         model->materials.push_back(m);
         materials[key] = index;

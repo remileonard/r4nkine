@@ -743,7 +743,7 @@ A switch of OpenFlight has masks: each mask shows a set of its children (a digit
 
 A group whose name starts with `templat` is not shown: it holds the drawings that the modeler put around the model (the 747 of Hong Kong has one).
 
-A SuperViewer file (`.sv`, the Flintstones car of the data of Performer) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, `material N`, `texture N` and `backface on` (the back faces culled) apply to the polygons that follow: `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts every polygon into triangles by ears in its plane, so the concave polygons (`concave`) are right. The lights of the file are not read.
+A SuperViewer file (`.sv`, the Flintstones car of the data of Performer) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, `material N`, `texture N` and `backface on` (the back faces shown: a polygon without it is seen from its front only) apply to the polygons that follow: `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts every polygon into triangles by ears in its plane, so the concave polygons (`concave`) are right. The lights of the file are not read.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
