@@ -137,7 +137,7 @@ endif()
 
 if(R4_BUILD_APPS)
     find_package(SDL2 CONFIG REQUIRED)
-    add_executable(r4fly apps/r4fly/main.cpp apps/r4fly/gui.cpp)
+    add_executable(r4fly apps/r4fly/main.cpp apps/r4fly/gui.cpp apps/r4fly/config.cpp)
     target_link_libraries(r4fly PRIVATE r4nkine
         $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>
         $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)

@@ -1,6 +1,7 @@
 // r4/render/camera_path.h - a path of the eye, as the paths of perfly (perfly -A town.flt,tour.path,Tour; the pfuPath of libpfutil).
 // The text, a command on each line, # for a comment:
-//   speed V A                      the speed V (units a second), reached with the acceleration A (units a second squared)
+//   speed V A                      the speed V (units a second; below 0 backward along the path), reached with the
+//                                  acceleration A (units a second squared)
 //   line x0 y0 z0 x1 y1 z1         a straight line
 //   fillet R                       an arc of radius R between the line before and the line after, tangent to the two
 //   close                          the path loops: the end goes back to the start

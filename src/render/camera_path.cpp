@@ -56,7 +56,7 @@ bool CameraPath::parse(const std::string &text, std::string *error) {
         if (command == "speed") {
             float v;
             float a;
-            if (!(words >> v >> a) || v < 0 || a < 0) {
+            if (!(words >> v >> a) || a < 0) {
                 return fail("speed: a speed and an acceleration");
             }
             speed = v;

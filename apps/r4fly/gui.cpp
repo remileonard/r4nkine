@@ -213,6 +213,26 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         }
         if (!app.traffic.empty()) {
             g.toggle(fmt("Traffic (%zu Models)", app.traffic.size()).c_str(), app.moveTraffic);
+            // the eye tied to a model of the traffic, with a tether view
+            std::vector<std::string> names{"Free"};
+            for (const Tour &t : app.traffic) {
+                names.push_back(t.name);
+            }
+            int tied = app.tether + 1;
+            if (g.menu("Tether", tied, names)) {
+                app.tether = tied - 1;
+                if (app.tether >= 0) {
+                    app.playTour(false);
+                    v.setMode(Mode::FLY);
+                }
+            }
+            if (app.tether >= 0 && !app.tetherViews.empty()) {
+                std::vector<std::string> views;
+                for (const TetherView &tv : app.tetherViews) {
+                    views.push_back(tv.name);
+                }
+                g.menu("Tether View", app.tetherView, views);
+            }
         }
         if (!app.views.empty()) {
             g.label("Saved Views:");

@@ -65,6 +65,43 @@ struct Tour {
     }
 };
 
+// a view tied to a moving model (the tether views of perfly): the eye at offset in the frame of its path (Y forward, Z up), turned
+// by hpr (degrees) from the way it goes
+struct TetherView {
+    std::string name;
+    Vec3 offset{0.0f};
+    Vec3 hpr{0.0f};
+};
+
+// a config file of perfly (.perfly): the models and options of its "cmdline" lines (-p, -e, -d, -F), the places of its menu
+// "Reposition" (loc), its vehicles on paths and its tether views; the positions in the units of the first model
+struct PerflyConfig {
+    std::string dir; // of the file, with its slash
+    std::vector<std::string> models;
+    std::vector<std::string> searchPaths;
+    bool hasPosition = false;
+    Vec3 position{0.0f};
+    Vec3 angles{0.0f}; // heading, pitch, roll
+    bool drive = false;
+    struct Location {
+        std::string name;
+        Vec3 position;
+        Vec3 angles;
+    };
+    std::vector<Location> locations;
+    struct Vehicle {
+        std::string name;
+        std::string model;
+        std::string path;
+        Mat4 rest{1.0f}; // from the model to the frame of its path (Y forward, Z up); a vehicle of perfly has X forward
+    };
+    std::vector<Vehicle> vehicles;
+    std::vector<TetherView> tethers;
+};
+bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string *error);
+// heading (about Z), pitch (about X), roll (about Y), degrees, as Performer
+Mat4 hprMatrix(Vec3 hpr);
+
 // a view saved in a file, in the world
 struct SavedView {
     std::string name;
@@ -95,8 +132,15 @@ struct App {
     bool showPaths = true;
     bool moveTraffic = true;
     bool chase = true; // a tour with a model: the eye behind it, else on board
+    // the eye tied to a model of the traffic (an index in traffic, -1: free), with one of the tether views
+    int tether = -1;
+    int tetherView = 0;
+    std::vector<TetherView> tetherViews;
     void playTour(bool on) {
         touring = on && tour >= 0 && tour < (int)tours.size();
+        if (touring) {
+            tether = -1;
+        }
         if (touring) {
             viewer.setMode(render::Viewer::Mode::FLY);
             tours[tour].speed = 0;
@@ -107,6 +151,7 @@ struct App {
     }
     void showView(const SavedView &v) {
         playTour(false);
+        tether = -1;
         viewer.setMode(render::Viewer::Mode::FLY);
         viewer.setEye(v.eye);
         viewer.setAngles(v.heading, v.pitch, 0);

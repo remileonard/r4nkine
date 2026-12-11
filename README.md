@@ -27,6 +27,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | YAODL | `.ydl`, `.defs` | powerflip and flip (polygons, NURBS, textures, sphere maps) |
   | flip objects | `.bin` | flip |
   | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates), version 18 (Performer 2.x, its textures in `.pfi`) |
+  | perfly | `.path`, `.perfly` (r4fly) | the paths of the eye and of the vehicles; the config files of the demos (`r4fly data/town.perfly`: the town, its places, the Esprit, the truck and the blimp on their paths, the tether views) |
   | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures) |
   | OpenFlight | `.flt`, `.cflt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr` (wrap, point filters, the BLEND environment, detail textures); `.cflt`, the compressed OpenFlight of the SGI demos (the file names compressed by their beginning); the `*PF` routes (vehicles and paths of the eye) and the saved views |
   | line drawings | `.gset` | the head-up display of Mekton |
@@ -89,7 +90,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
     node under the pointer; over a panel, the wheel scrolls it; in the
     headset: the sticks, the teleport and the grab of the models;
   - **left panel**: the camera (the mode, field of view, yaw, pitch and
-    roll, distance or speed and eye height, clip planes, front/side/top views, the tours: a `.path` or the routes of an OpenFlight file, the eye behind the vehicle or on board, the traffic, the saved views), the lighting (headlight or a sun,
+    roll, distance or speed and eye height, clip planes, front/side/top views, the tours: a `.path` or the routes of an OpenFlight file, the eye behind the vehicle or on board, the traffic, the saved views, the eye tied to a vehicle with the tether views of a `.perfly`), the lighting (headlight or a sun,
     colors), the environment (background, fog), the rendering (filled or
     lines, textures, the state mask bit by bit), the culling (view frustum,
     freezing it to look at it from outside, LOD scale) and the

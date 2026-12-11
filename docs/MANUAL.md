@@ -1376,7 +1376,7 @@ The class `r4::render::CameraPath` (`r4/render/camera_path.h`) reads the paths o
 
 | Command | Function |
 | --- | --- |
-| `speed V A` | The speed V in units a second, reached with the acceleration A |
+| `speed V A` | The speed V in units a second, reached with the acceleration A. A speed below 0 goes backward along the path |
 | `line x0 y0 z0 x1 y1 z1` | A straight line |
 | `fillet R` | An arc of radius R between the line before and the line after |
 | `close` | The path loops: the end goes back to the start |
@@ -1485,7 +1485,24 @@ These options are available:
 | `-tour NAME` | Flies the tour NAME at the start (`r4fly -tour Host_RT hk_sgi_demo.cflt`) |
 | `-board` | Puts the eye on board the vehicle of the tour, not behind it |
 | `-saved N` | Shows the saved view N (from 1) at the start |
+| `-tether NAME` | Ties the eye to the model NAME of the traffic at the start |
+| `-tetherview NAME` | Uses the tether view NAME (`-tetherview "From Above"`) |
 | `file.path` | A path of the eye of perfly over the file before it on the command line (`r4fly town.pfb tour.path`). The key `t` or the panel **Camera** flies the tour. |
+| `file.perfly` | A config file of perfly (`r4fly data/town.perfly`): a scene and its demo. Refer to the section below. |
+
+A config file of perfly (`.perfly`) has one command on each line; `#` starts a comment, and a name with spaces is in quotes. r4fly reads these commands:
+
+| Command | Effect in r4fly |
+| --- | --- |
+| `cmdline -p x,y,z -e h,p,r` | The start position and angles, in the units of the first model |
+| `cmdline -d` | The start in WALK (drive), on the ground; `-f`: in FLY |
+| `cmdline -F dirs` | Search paths, from the folder of the config (`.` is that folder) |
+| `cmdline model` | A model to load (the first one holds the positions) |
+| `loc "Name" x y z h p r` | A place of the menu Reposition of perfly: a button of the saved views |
+| `vehicle "Name" model path [x y z [h p r [scale]]]` | A model that moves on a path of perfly without end: the traffic. The numbers put the model in the standard orientation of a vehicle of perfly (X forward, Z up) |
+| `tetherview "Name" [x y z [h p r]]` | A view tied to a vehicle: the eye at x y z in the frame of the vehicle (Y forward, Z up), turned by h p r from the way it goes |
+
+The other options of `cmdline` (`-E`, `-l`, `-g`, `-N`, `-L`...) are read and not used. In the panel **Camera**, the menu **Tether** ties the eye to a vehicle, and the menu **Tether View** selects a tether view. Without tether views, the eye is behind the vehicle. A path with a speed below 0 (`speed -5 1000`) goes backward, the vehicle turned to the way it goes.
 
 ### 15.4 Panels
 
