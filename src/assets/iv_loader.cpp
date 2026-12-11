@@ -61,7 +61,8 @@ struct IvNode {
         std::vector<int> v;
         if (const auto *w = field(f)) {
             for (const std::string &s : *w) {
-                v.push_back((int)std::strtol(s.c_str(), nullptr, 0));
+                // 64 bits on every system (a long has 32 on Windows): 0xffffffff and -1 give the same int
+                v.push_back((int)(uint32_t)std::strtoll(s.c_str(), nullptr, 0));
             }
         }
         return v;
@@ -399,7 +400,7 @@ struct BinaryReader {
             v.push_back(f32());
         }
         if (t == "i") {
-            v.push_back(std::to_string(u32()));
+            v.push_back(std::to_string((int32_t)u32())); // signed: the -1 that ends a face
         } else if (t == "s") {
             // an enum or a bit mask: its words
             std::string w;
