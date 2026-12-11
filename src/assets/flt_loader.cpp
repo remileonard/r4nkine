@@ -537,7 +537,8 @@ struct File {
     }
 
     void loadTexture(const unsigned char *r, int len) {
-        int namelen = version >= 13 ? 200 : 80;
+        // 200 characters from version 13, but some version 13 files keep the 80 of the older records (96 bytes)
+        int namelen = version >= 13 && len >= 208 ? 200 : 80;
         if (len < namelen + 8) {
             return;
         }
@@ -722,7 +723,8 @@ struct File {
                 break;
             case OP_COLOR_PALETTE:
                 palette.clear();
-                if (version >= 13) {
+                // 1024 packed colors from version 13, but some version 13 files keep the older palette (532 bytes)
+                if (version >= 13 && len >= 132 + 4 * 1024) {
                     for (int k = 0; k < std::min((len - 132) / 4, 1024); k++) {
                         palette.push_back(packed(r + 132 + 4 * k));
                     }
