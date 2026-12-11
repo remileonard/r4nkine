@@ -701,6 +701,65 @@ static void testSuperViewer() {
     fs::remove(file);
 }
 
+// a binary Inventor 2.1 file: a Separator, a face set with its vertices in a VertexProperty
+static void testInventorBinary() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_bin.iv";
+    std::string d = "#Inventor V2.1 binary  \n";
+    auto u32 = [&](uint32_t v) {
+        for (int k = 3; k >= 0; k--) {
+            d += (char)(v >> (8 * k));
+        }
+    };
+    auto str = [&](const std::string &t) {
+        u32((uint32_t)t.size());
+        d += t;
+        while (d.size() % 4) {
+            d += '\0';
+        }
+    };
+    auto f32 = [&](float f) {
+        uint32_t v;
+        std::memcpy(&v, &f, 4);
+        u32(v);
+    };
+    str("Separator");
+    u32(2); // a group
+    u32(0); // no field
+    u32(1); // one child
+    str("IndexedFaceSet");
+    u32(0);
+    u32(2);
+    str("vertexProperty");
+    str("VertexProperty");
+    u32(0);
+    u32(1);
+    str("vertex");
+    u32(4);
+    for (float c : {0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 2.f, 1.f, 0.f, 0.f, 1.f, 0.f}) {
+        f32(c);
+    }
+    u32(0); // the flags of vertex
+    u32(0); // the flags of vertexProperty
+    str("coordIndex");
+    u32(5);
+    for (int i : {0, 1, 2, 3, -1}) {
+        u32((uint32_t)i);
+    }
+    u32(0);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << d;
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1 && m->meshes[0].indices.size() == 6);
+    if (m && !m->meshes.empty()) {
+        CHECK(near(m->meshes[0].bounds.max.x, 2));
+    }
+    fs::remove(file);
+}
+
 // an older Designer's Workbench file (pitts.dwb): the color of a polygon an index in the color table, Y up at 0x80 of its header
 static void testOldDWB() {
     namespace fs = std::filesystem;
@@ -1185,6 +1244,7 @@ int main(int argc, char **argv) {
     testSuperViewer();
     testInventor();
     testOldDWB();
+    testInventorBinary();
     testViewer();
     testCameraPath();
     testPfi();

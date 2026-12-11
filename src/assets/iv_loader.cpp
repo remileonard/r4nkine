@@ -1,4 +1,4 @@
-// iv_loader.cpp - the Open Inventor files of SGI (.iv), ASCII, versions 1.0 and 2.x, Y-up.
+// iv_loader.cpp - the Open Inventor files of SGI (.iv), ASCII or binary, versions 1.0 to 2.1, Y-up.
 // The file is read as a tree of nodes with their fields (DEF and USE share a node), then traversed with the state of Inventor:
 // a node changes the state for the nodes after it, a Separator keeps its changes inside. Each transform starts a node of the
 // model, under which the rest of its group goes; the shapes become meshes under the current node.
@@ -13,6 +13,9 @@
 #include "r4/axes.h"
 
 #include <cmath>
+#include <set>
+#include <cstring>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -33,7 +36,13 @@ struct IvNode {
     std::string type;
     std::string name; // DEF
     std::map<std::string, std::vector<std::string>> fields;
+    std::map<std::string, IvNodeP> nodeFields; // the fields whose value is a node (vertexProperty)
     std::vector<IvNodeP> children;
+
+    const IvNode *nodeField(const std::string &f) const {
+        auto it = nodeFields.find(f);
+        return it == nodeFields.end() ? nullptr : it->second.get();
+    }
 
     const std::vector<std::string> *field(const std::string &f) const {
         auto it = fields.find(f);
@@ -179,6 +188,13 @@ struct Parser {
                 continue;
             }
             const std::string f = next();
+            if (peek() == "DEF" || peek() == "USE" || peek(1) == "{") {
+                n->nodeFields[f] = node(depth + 1);
+                if (!error.empty()) {
+                    return nullptr;
+                }
+                continue;
+            }
             std::vector<std::string> &v = n->fields[f];
             v.clear();
             if (peek() == "[" || peek() == "(") {
@@ -207,6 +223,211 @@ struct Parser {
         return n;
     }
 };
+
+// The binary files: big-endian words; a string is its length, then its characters to a multiple of 4. A node is its type
+// (or DEF name type, USE name, NULL), in 2.1 its flags (2: a group), the count of its fields, each field its name, its
+// value and in 2.1 its flags, then for a group the count of its children and the children. The values carry no type: it
+// comes from the field. The values are turned into the words of the ASCII files, so that the rest reads both.
+std::string fieldType(const std::string &node, const std::string &field) {
+    // Mx: a list (its count first); f float, v2 v3 v4, r rotation (axis, angle), m matrix, i a word, s string (the enums
+    // too), img image, node
+    static const std::map<std::string, std::string> byNode = {{"Coordinate4.point", "Mv4"}, {"TextureCoordinate2.point", "Mv2"}, {"Complexity.value", "f"}, {"Text2.string", "Ms"}, {"Text3.string", "Ms"}, {"AsciiText.string", "Ms"}, {"AsciiText.width", "Mf"}, {"Text3.width", "Mf"}, {"MultipleCopy.matrix", "Mm"}, {"Blinker.whichChild", "i"}, {"Label.label", "s"}};
+    static const std::map<std::string, std::string> byField = {{"translation", "v3"}, {"rotation", "r"},    {"scaleFactor", "v3"},  {"scaleOrientation", "r"}, {"center", "v3"}, {"angle", "f"},        {"axis", "s"},        {"matrix", "m"},         {"ambientColor", "Mv3"}, {"diffuseColor", "Mv3"},     {"specularColor", "Mv3"},   {"emissiveColor", "Mv3"},  {"shininess", "Mf"},   {"transparency", "Mf"},     {"rgb", "Mv3"},          {"value", "s"},         {"model", "s"},    {"vertexOrdering", "s"}, {"shapeType", "s"},  {"faceType", "s"},     {"creaseAngle", "f"},     {"type", "s"},          {"textureQuality", "f"}, {"style", "s"},         {"pointSize", "f"},          {"lineWidth", "f"},     {"linePattern", "i"},  {"point", "Mv3"},      {"vector", "Mv3"},     {"filename", "s"},     {"image", "img"},         {"wrapS", "s"},        {"wrapT", "s"},       {"blendColor", "v3"},
+                                                               {"width", "f"},        {"height", "f"},      {"depth", "f"},         {"radius", "f"},           {"parts", "s"},   {"bottomRadius", "f"}, {"coordIndex", "Mi"}, {"materialIndex", "Mi"}, {"normalIndex", "Mi"},   {"textureCoordIndex", "Mi"}, {"vertexProperty", "node"}, {"startIndex", "i"},       {"numVertices", "Mi"}, {"verticesPerColumn", "i"}, {"verticesPerRow", "i"}, {"numPoints", "i"},     {"vertex", "Mv3"}, {"normal", "Mv3"},       {"texCoord", "Mv2"}, {"orderedRGBA", "Mi"}, {"materialBinding", "s"}, {"normalBinding", "s"}, {"string", "s"},         {"renderCaching", "s"}, {"boundingBoxCaching", "s"}, {"renderCulling", "s"}, {"pickCulling", "s"},  {"whichChild", "i"},   {"range", "Mf"},       {"screenArea", "Mf"},  {"viewportMapping", "s"}, {"position", "v3"},    {"orientation", "r"}, {"aspectRatio", "f"},
+                                                               {"nearDistance", "f"}, {"farDistance", "f"}, {"focalDistance", "f"}, {"heightAngle", "f"},      {"on", "i"},      {"intensity", "f"},    {"color", "v3"},      {"direction", "v3"},     {"location", "v3"},      {"dropOffRate", "f"},        {"cutOffAngle", "f"},       {"ambientIntensity", "f"}, {"attenuation", "v3"}, {"fogType", "s"},           {"fogColor", "v3"},      {"fogVisibility", "f"}, {"units", "s"},    {"name", "s"},           {"size", "f"},       {"spacing", "f"},      {"justification", "s"},   {"speed", "f"},         {"rotation0", "r"},      {"rotation1", "r"},     {"translation0", "v3"},      {"translation1", "v3"}, {"numElements1", "i"}, {"numElements2", "i"}, {"numElements3", "i"}, {"separation1", "v3"}, {"separation2", "v3"},    {"separation3", "v3"}, {"origin", "s"},      {"policy", "s"},
+                                                               {"label", "s"}};
+    auto it = byNode.find(node + "." + field);
+    if (it != byNode.end()) {
+        return it->second;
+    }
+    auto f = byField.find(field);
+    return f == byField.end() ? std::string() : f->second;
+}
+
+struct BinaryReader {
+    const std::string &d;
+    size_t pos;
+    bool v21; // 2.1: the flags of the nodes and of the fields
+    std::map<std::string, IvNodeP> defs;
+    std::string error;
+
+    uint32_t u32() {
+        if (pos + 4 > d.size()) {
+            error = "the file cut";
+            pos = d.size();
+            return 0;
+        }
+        const auto *p = (const unsigned char *)d.data() + pos;
+        pos += 4;
+        return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+    }
+    std::string f32() {
+        const uint32_t u = u32();
+        float f;
+        std::memcpy(&f, &u, 4);
+        char b[32];
+        std::snprintf(b, sizeof b, "%.9g", f);
+        return b;
+    }
+    std::string str() {
+        const uint32_t n = u32();
+        if (n > d.size() - std::min(pos, d.size())) {
+            error = "a string out of the file";
+            pos = d.size();
+            return {};
+        }
+        std::string out = d.substr(pos, n);
+        pos += (n + 3) & ~3u;
+        return out;
+    }
+    void one(const std::string &t, std::vector<std::string> &v) {
+        const int floats = t == "f" ? 1 : t == "v2" ? 2 : t == "v3" ? 3 : t == "v4" || t == "r" ? 4 : t == "m" ? 16 : 0;
+        for (int k = 0; k < floats; k++) {
+            v.push_back(f32());
+        }
+        if (t == "i") {
+            v.push_back(std::to_string(u32()));
+        } else if (t == "s") {
+            // an enum or a bit mask: its words
+            std::string w;
+            for (char c : str() + " ") {
+                if (std::isalnum((unsigned char)c) || c == '_') {
+                    w += c;
+                } else if (!w.empty()) {
+                    v.push_back(w);
+                    w.clear();
+                }
+            }
+        }
+    }
+    void value(IvNode &n, const std::string &field, const std::string &type, int depth) {
+        std::vector<std::string> &v = n.fields[field];
+        if (type == "node") {
+            n.fields.erase(field);
+            n.nodeFields[field] = node(depth + 1);
+        } else if (type == "img") {
+            const uint32_t w = u32(), h = u32(), c = u32();
+            v = {std::to_string(w), std::to_string(h), std::to_string(c)};
+            const size_t bytes = (size_t)w * h * c;
+            if (c > 4 || bytes > d.size() - std::min(pos, d.size())) {
+                error = "an image out of the file";
+                return;
+            }
+            for (size_t i = 0; i < (size_t)w * h; i++) {
+                uint32_t px = 0;
+                for (uint32_t k = 0; k < c; k++) {
+                    px = px << 8 | (unsigned char)d[pos + i * c + k];
+                }
+                v.push_back(std::to_string(px));
+            }
+            pos += (bytes + 3) & ~(size_t)3;
+        } else if (type == "s" && field == "string" && n.type == "Info") {
+            v.push_back(str());
+        } else if (type[0] == 'M') {
+            const uint32_t count = u32();
+            if (count > d.size()) {
+                error = "a list out of the file";
+                return;
+            }
+            const std::string one1 = type.substr(1);
+            for (uint32_t k = 0; k < count && error.empty(); k++) {
+                if (one1 == "s") {
+                    v.push_back(str());
+                } else {
+                    one(one1, v);
+                }
+            }
+        } else if (type == "s" && (field == "filename" || field == "name" || field == "label")) {
+            v.push_back(str());
+        } else {
+            one(type, v);
+        }
+    }
+    IvNodeP node(int depth = 0) {
+        if (depth > 200) {
+            error = "nodes nested too deep";
+            return nullptr;
+        }
+        std::string t = str();
+        if (!error.empty() || t == "NULL") {
+            return nullptr;
+        }
+        if (t == "USE") {
+            auto it = defs.find(str());
+            return it == defs.end() ? nullptr : it->second;
+        }
+        auto n = std::make_shared<IvNode>();
+        if (t == "DEF") {
+            n->name = str();
+            t = str();
+            defs[n->name] = n;
+        }
+        n->type = t;
+        const uint32_t flags = v21 ? u32() : 0;
+        const uint32_t fields = u32();
+        if (fields > 0xff) {
+            error = t + ": a node of an extension (its fields described) is not read";
+            return nullptr;
+        }
+        for (uint32_t k = 0; k < fields && error.empty(); k++) {
+            const std::string f = str();
+            const std::string type = fieldType(t, f);
+            if (type.empty()) {
+                error = "the field " + f + " of " + t + " is not known";
+                return nullptr;
+            }
+            value(*n, f, type, depth);
+            if (v21) {
+                u32(); // the flags of the field
+            }
+        }
+        static const std::set<std::string> groups = {"Separator", "Group", "TransformSeparator", "Switch", "LOD", "LevelOfDetail", "Array", "MultipleCopy", "Blinker", "Selection", "WWWAnchor"};
+        if (error.empty() && ((flags & 2) || (!v21 && groups.count(t)))) {
+            const uint32_t count = u32();
+            for (uint32_t k = 0; k < count && error.empty(); k++) {
+                if (IvNodeP c = node(depth + 1)) {
+                    n->children.push_back(c);
+                }
+            }
+        }
+        return error.empty() ? n : nullptr;
+    }
+};
+
+// the nodes at the top of a file, ASCII or binary
+bool parseInventor(const std::string &text, std::vector<IvNodeP> &roots, std::string &error) {
+    const size_t eol = text.find('\n');
+    const std::string header = text.substr(0, eol);
+    if (header.compare(0, 10, "#Inventor ") != 0 && header.compare(0, 6, "#VRML ") != 0) {
+        error = "not an Inventor file";
+        return false;
+    }
+    if (header.find("binary") != std::string::npos) {
+        BinaryReader b{text, eol == std::string::npos ? text.size() : eol + 1, std::strtof(header.c_str() + 11, nullptr) > 2.05f, {}, {}};
+        while (b.pos + 4 <= text.size()) {
+            IvNodeP n = b.node();
+            if (!b.error.empty()) {
+                error = b.error;
+                return false;
+            }
+            if (n) {
+                roots.push_back(n);
+            }
+        }
+        return true;
+    }
+    Parser p;
+    p.tokenize(eol == std::string::npos ? std::string() : text.substr(eol));
+    while (p.pos < p.tokens.size()) {
+        IvNodeP n = p.node();
+        if (!n) {
+            error = p.error.empty() ? "a node expected" : p.error;
+            return false;
+        }
+        roots.push_back(n);
+    }
+    return true;
+}
 
 // the transforms of Inventor
 Mat4 axisAngle(const std::vector<float> &r) {
@@ -292,7 +513,6 @@ uint32_t packColor(Vec3 c, float alpha) {
 struct Builder {
     Model &model;
     std::string dir;
-    Parser &parser;
     std::map<std::string, int> materials;
     std::map<std::string, int> images;
     int files = 0;
@@ -679,7 +899,50 @@ struct Builder {
         }
     }
 
+    // the vertices of a shape in its VertexProperty (Inventor 2.1): they replace those of the state
     void shape(State &s, const IvNode &n) {
+        const IvNode *vp = n.nodeField("vertexProperty");
+        if (!vp) {
+            shapeOf(s, n);
+            return;
+        }
+        State v = s;
+        const auto p = vp->floats("vertex");
+        if (p.size() >= 3) {
+            v.coords.clear();
+            for (size_t i = 0; i + 3 <= p.size(); i += 3) {
+                v.coords.push_back({p[i], p[i + 1], p[i + 2]});
+            }
+        }
+        const auto nn = vp->floats("normal");
+        if (nn.size() >= 3) {
+            v.normals.clear();
+            for (size_t i = 0; i + 3 <= nn.size(); i += 3) {
+                v.normals.push_back({nn[i], nn[i + 1], nn[i + 2]});
+            }
+        }
+        const auto uv = vp->floats("texCoord");
+        if (uv.size() >= 2) {
+            v.uvs.clear();
+            for (size_t i = 0; i + 2 <= uv.size(); i += 2) {
+                v.uvs.push_back({uv[i], uv[i + 1]});
+            }
+        }
+        if (const auto *rgba = vp->field("orderedRGBA"); rgba && !rgba->empty()) {
+            v.diffuse.clear();
+            for (const std::string &w : *rgba) {
+                const uint32_t c = (uint32_t)std::strtoul(w.c_str(), nullptr, 0);
+                v.diffuse.push_back(Vec3((float)(c >> 24), (float)(c >> 16 & 255), (float)(c >> 8 & 255)) / 255.0f);
+            }
+            const uint32_t c0 = (uint32_t)std::strtoul((*rgba)[0].c_str(), nullptr, 0);
+            v.transparency = 1 - (float)(c0 & 255) / 255.0f;
+        }
+        v.materialBinding = vp->word("materialBinding", "OVERALL");
+        v.normalBinding = vp->word("normalBinding", "PER_VERTEX_INDEXED");
+        shapeOf(v, n);
+    }
+
+    void shapeOf(State &s, const IvNode &n) {
         const std::string &t = n.type;
         if (t == "Cube") {
             cube(s, n);
@@ -869,25 +1132,20 @@ struct Builder {
             const std::string name = n.word("name");
             const std::string path = findAsset(dir, name);
             std::ifstream in(path, std::ios::binary);
-            if (path.empty() || !in || files > 100) {
-                std::fprintf(stderr, "r4: iv: file %s not found\n", name.c_str());
+            std::vector<IvNodeP> roots;
+            std::string why;
+            std::stringstream text;
+            if (!path.empty() && in && files <= 100) {
+                text << in.rdbuf();
+            }
+            if (path.empty() || files > 100 || !parseInventor(text.str(), roots, why)) {
+                std::fprintf(stderr, "r4: iv: file %s %s\n", name.c_str(), path.empty() ? "not found" : why.c_str());
                 return;
             }
             files++;
-            std::stringstream text;
-            text << in.rdbuf();
-            Parser p;
-            p.tokenize(text.str());
-            if (!p.tokens.empty() && p.tokens[0].compare(0, 1, "#") == 0) {
-                p.pos = 1;
-            }
             State inner = s;
             inner.node = newNode(s.node, name);
-            while (p.pos < p.tokens.size()) {
-                IvNodeP c = p.node();
-                if (!c) {
-                    break;
-                }
+            for (const IvNodeP &c : roots) {
                 traverse(inner, *c, depth + 1);
             }
         } else if (isTransform(t)) {
@@ -999,21 +1257,14 @@ std::shared_ptr<Model> loadInventor(const std::string &path, std::string *error)
     std::stringstream buffer;
     buffer << in.rdbuf();
     const std::string text = buffer.str();
-    const std::string header = text.substr(0, text.find('\n'));
-    if (header.compare(0, 10, "#Inventor ") != 0 && header.compare(0, 6, "#VRML ") != 0) {
+    std::vector<IvNodeP> roots;
+    std::string why;
+    if (!parseInventor(text, roots, why)) {
         if (error) {
-            *error = path + ": not an Inventor file";
+            *error = path + ": " + why;
         }
         return nullptr;
     }
-    if (header.find("binary") != std::string::npos) {
-        if (error) {
-            *error = path + ": a binary Inventor file (only the ASCII files are read; ivcat -a converts it)";
-        }
-        return nullptr;
-    }
-    Parser parser;
-    parser.tokenize(text.substr(header.size()));
     auto model = std::make_shared<Model>();
     model->source = path;
     Node root;
@@ -1021,16 +1272,9 @@ std::shared_ptr<Model> loadInventor(const std::string &path, std::string *error)
     root.local = axes::fromYUpMatrix();
     model->nodes.push_back(root);
     const size_t slash = path.find_last_of("/\\");
-    Builder b{*model, slash == std::string::npos ? "" : path.substr(0, slash + 1), parser, {}, {}, 0};
+    Builder b{*model, slash == std::string::npos ? "" : path.substr(0, slash + 1), {}, {}, 0};
     State state;
-    while (parser.pos < parser.tokens.size()) {
-        IvNodeP n = parser.node();
-        if (!n) {
-            if (error) {
-                *error = path + ": " + (parser.error.empty() ? "a node expected" : parser.error);
-            }
-            return nullptr;
-        }
+    for (const IvNodeP &n : roots) {
         b.traverse(state, *n, 0);
     }
     for (Mesh &m : model->meshes) {

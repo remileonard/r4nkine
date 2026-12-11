@@ -748,15 +748,15 @@ A group whose name starts with `templat` is not shown: it holds the drawings tha
 
 A SuperViewer file (`.sv`, the Flintstones car of the data of Performer, the X-29) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, these commands apply to the polygons that follow them: `material N`, `texture N`, `backface on` (the back faces are shown; without it, a polygon is seen from its front only) and `transparent 1` (the material is half transparent). A `backface` command before the first model applies to all the models. `trans_init x y z` moves the model. The polygons are `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts each polygon into triangles by ears in its plane, so the concave polygons (`concave`) are correct. The loader does not read the lights, the viewer settings and `environment_map`.
 
-An Open Inventor file (`.iv`, ASCII, versions 1.0 and 2) is a tree of nodes. A node changes the state for the nodes after it, and a `Separator` keeps its changes inside. DEF and USE share a node. The loader reads these nodes:
+An Open Inventor file (`.iv`, ASCII or binary, versions 1.0 to 2.1) is a tree of nodes. A node changes the state for the nodes after it, and a `Separator` keeps its changes inside. DEF and USE share a node. The loader reads these nodes:
 
 - The groups: `Separator`, `Group`, `TransformSeparator`, `Switch`, `LOD`, `LevelOfDetail` (its first child), `Array`, `MultipleCopy`, `File` (another file).
 - The transforms: `Transform`, `Translation`, `Rotation`, `RotationXYZ`, `Scale`, `MatrixTransform`, `Units`. Each transform starts a node of the model.
 - The engines `Rotor`, `Pendulum` and `Shuttle`: a node that moves, in `Model::animators`. `animatorMatrix(animator, seconds)` gives the matrix of its node. r4fly moves these nodes at each frame.
-- The properties: `Material`, `BaseColor`, `MaterialBinding`, `NormalBinding`, `LightModel` (`BASE_COLOR` is unlit), `ShapeHints` (the vertex order, `SOLID`, the crease angle), `Complexity`, `DrawStyle` (`INVISIBLE`), `Coordinate3`, `Coordinate4`, `Normal`, `TextureCoordinate2`, `Texture2` (a file, or an image in the file).
+- The properties: `Material`, `BaseColor`, `MaterialBinding`, `NormalBinding`, `LightModel` (`BASE_COLOR` is unlit), `ShapeHints` (the vertex order, `SOLID`, the crease angle), `Complexity`, `DrawStyle` (`INVISIBLE`), `Coordinate3`, `Coordinate4`, `Normal`, `TextureCoordinate2`, `Texture2` (a file, or an image in the file), `VertexProperty` (Inventor 2.1: the vertices, normals, texture coordinates and colors of a shape, in its field `vertexProperty`).
 - The shapes: `Cube`, `Sphere`, `Cylinder`, `Cone`, `IndexedFaceSet`, `FaceSet`, `TriangleStripSet`, `IndexedTriangleStripSet`, `QuadMesh`, `IndexedLineSet`, `LineSet`, `PointSet`.
 
-The loader skips the lights, the cameras and the text. It does not read the binary files: `ivcat -a` changes them to ASCII.
+The loader skips the lights, the cameras and the text. A binary file does not give the types of its values: the loader knows the fields of the nodes above. A binary file with a node that it does not know gives an error that names the field.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
