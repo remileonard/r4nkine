@@ -3,6 +3,7 @@
 #include "r4/axes.h"
 #include "r4/assets/model.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -17,6 +18,7 @@ enum : unsigned {
     OP_POLYGON = 0x1775,
     OP_VERTICES = 0x177a,
     OP_VERTICES2 = 0x177c,
+    OP_COLORS = 0x1790,
     OP_NAME = 0x1798,
     OP_TEXNAME = 0x179c,
     OP_PUSH = 0x17ca,
@@ -167,6 +169,7 @@ struct Loader {
         float alpha = 1;
     };
     std::vector<Mtl> mtl;
+    std::vector<Vec3> palette; // the color table: red, green, blue on 16 bits, 0 to 255
     std::map<std::tuple<int, int, bool, bool>, int> materials;
     std::map<std::string, int> imageCache;
     int polyMesh = -1;
@@ -376,8 +379,9 @@ std::shared_ptr<Model> loadDWB(const std::string &path, std::string *error) {
             if (len >= 2) {
                 L.scale = unitsScale(sbe16(b));
             }
+            // the up axis (2: Y); the older header (pitts.dwb, its first word 9) has it 6 bytes before
             if (len >= 0x88) {
-                yUp = sbe16(b + 0x86) == 2;
+                yUp = sbe16(b + (be16(b) == 9 ? 0x80 : 0x86)) == 2;
             }
             break;
         case OP_GROUP: {
@@ -419,6 +423,18 @@ std::shared_ptr<Model> loadDWB(const std::string &path, std::string *error) {
             int t = sbe16(b + 0x10);
             int m = sbe16(b + 0x36);
             uint32_t color = be32(b + 0x2c);
+            // the older files (pitts.dwb, 1993): no packed color, an index in the color table, color x 128 + intensity
+            if (color == 0 && !L.palette.empty()) {
+                const uint32_t index = be32(b);
+                const size_t c = index >> 7;
+                if (c < L.palette.size()) {
+                    const Vec3 rgb = L.palette[c] * ((float)(index & 127) / 127.0f);
+                    auto byte = [](float v) {
+                        return (uint32_t)std::lround(std::fmin(std::fmax(v, 0.0f), 255.0f));
+                    };
+                    color = 0xff000000u | byte(rgb.z) << 16 | byte(rgb.y) << 8 | byte(rgb.x);
+                }
+            }
             if (t < 0 || t >= (int)L.tex.size() || L.tex[t] < 0) {
                 t = -1;
             }
@@ -450,6 +466,12 @@ std::shared_ptr<Model> loadDWB(const std::string &path, std::string *error) {
                 if (k) {
                     model->nodes[lastNode].name.assign((const char *)b, k);
                 }
+            }
+            break;
+        case OP_COLORS:
+            L.palette.clear();
+            for (int k = 0; k + 6 <= len; k += 6) {
+                L.palette.push_back({(float)be16(b + k), (float)be16(b + k + 2), (float)be16(b + k + 4)});
             }
             break;
         case OP_MATERIAL:

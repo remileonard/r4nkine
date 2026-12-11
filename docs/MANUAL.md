@@ -715,6 +715,8 @@ The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
 
+A Designer's Workbench file (`.dwb`) of the F-18 demo gives a packed color for each polygon. An older file (`pitts.dwb`, 1993) gives an index in its color table: the color times 128 plus an intensity from 0 to 127. Its header has the up axis at a different place. The loader reads the two versions.
+
 In OpenGL 1 (`GL_MODULATE`), the texture multiplies the whole lit color, the emission too. A modern material (glTF) adds the emission after the texture. The loaders of the old formats (Performer, OpenFlight, Designer's Workbench, libgobj) set `Material::textureModulatesEmission`, so that an emissive textured face shows its picture fully lit: the street lamps of the town of perfly (an emission of 0.99, a texture of a lamp) are not white.
 
 The sky of the old databases is a model as the others (the plane of clouds of the town of perfly, the ring of the sky of Hong Kong): lit, it is dark under the sun, and it casts its shadow on all the scene. `markSky(model)` makes its materials unlit, without shadows cast or received: a material or a texture whose name (its letters before the extension) is `sky`, `skydome`, `skybox`, `cloud` or `clouds`. r4fly calls it on each file.

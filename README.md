@@ -29,7 +29,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates), version 18 (Performer 2.x, its textures in `.pfi`) |
   | perfly | `.path`, `.perfly` (r4fly) | the paths of the eye and of the vehicles; the config files of the demos (`r4fly data/town.perfly`: the town, its places, the Esprit, the truck and the blimp on their paths, the tether views) |
   | SGI flight demos | `.ad` (r4fly) | the aircraft files: the model, its wings, elevators and gear at their joints, its stores (`r4fly f14.ad`) |
-  | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures) |
+  | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures); the older files with a color table (the Pitts) |
   | OpenFlight | `.flt`, `.cflt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr` (wrap, point filters, the BLEND environment, detail textures); `.cflt`, the compressed OpenFlight of the SGI demos (the file names compressed by their beginning); the `*PF` routes (vehicles and paths of the eye) and the saved views |
   | line drawings | `.gset` | the head-up display of Mekton |
   | SuperViewer | `.sv` | the Flintstones car of the data of Performer, the X-29 (materials, textures, concave polygons, transparency) |

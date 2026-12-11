@@ -697,6 +697,67 @@ static void testSuperViewer() {
     fs::remove(file);
 }
 
+// an older Designer's Workbench file (pitts.dwb): the color of a polygon an index in the color table, Y up at 0x80 of its header
+static void testOldDWB() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_old.dwb";
+    std::vector<unsigned char> d;
+    auto u16 = [&](unsigned v) {
+        d.push_back((unsigned char)(v >> 8));
+        d.push_back((unsigned char)v);
+    };
+    auto u32 = [&](uint32_t v) {
+        u16(v >> 16);
+        u16(v & 0xffff);
+    };
+    auto f32 = [&](float f) {
+        uint32_t v;
+        std::memcpy(&v, &f, 4);
+        u32(v);
+    };
+    auto record = [&](unsigned op, unsigned len) {
+        u16(op);
+        u16(len);
+        return d.size();
+    };
+    size_t h = record(0x1771, 0x88);
+    d.resize(h + 0x88, 0);
+    d[h + 1] = 9;    // the older header
+    d[h + 0x81] = 2; // Y up
+    record(0x1790, 12);
+    for (unsigned c : {0u, 0u, 0u, 243u, 0u, 0u}) { // black, red
+        u16(c);
+    }
+    size_t poly = record(0x1775, 76);
+    d.resize(poly + 76, 0);
+    d[poly + 3] = 0xff; // color 1, intensity 127
+    d[poly + 5] = 3;
+    d[poly + 0x10] = d[poly + 0x11] = 0xff; // no texture
+    record(0x177a, 3 * 44);
+    for (Vec3 p : {Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0)}) {
+        u32(0);
+        f32(p.x);
+        f32(p.y);
+        f32(p.z);
+        for (int k = 0; k < 7; k++) {
+            f32(0);
+        }
+    }
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write((const char *)d.data(), (std::streamsize)d.size());
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1 && m->meshes[0].indices.size() == 3);
+    if (m && !m->meshes.empty()) {
+        CHECK((m->meshes[0].vertices[0].color & 0xffffff) == 243u && (m->meshes[0].vertices[0].color >> 24) == 255u);
+        // Y up: the point (0, 1, 0) of the file is up
+        CHECK(near(transformPoint(m->nodes[0].local, Vec3(0, 1, 0)), axes::kUp));
+    }
+    fs::remove(file);
+}
+
 // Open Inventor: a concave face set used twice (DEF, USE), a material, a Rotor that turns what comes after it
 static void testInventor() {
     namespace fs = std::filesystem;
@@ -1119,6 +1180,7 @@ int main(int argc, char **argv) {
     testMarkSky();
     testSuperViewer();
     testInventor();
+    testOldDWB();
     testViewer();
     testCameraPath();
     testPfi();
