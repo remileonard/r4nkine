@@ -54,7 +54,7 @@ struct MaterialBlock {
     float flags3[4]; // receives the shadows, drawn over the face of the same depth, index atlas columns and rows
     float textureMean[4];
     float animation[4]; // frames, frames per second, out of the fog
-    float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none)
+    float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none), the texture modulates the emission (1)
     float pbr2[4];      // metallic-roughness texture (1: there), strength of the occlusion texture (0: none)
     float effect[4];    // uv scroll by second (u, v), distances of the fade (start, end)
     float effect2[4];   // multiply (1), texture blend (1), detail (1 add, 2 modulate), detail scale
@@ -376,8 +376,10 @@ void main() {
     if (flags.z > 0.5) {
         base *= vColor;
     }
+    vec3 texel = vec3(1.0);
     if (flags.x > 0.5) {
         vec4 t = options.x > 0.5 ? texture(diffuseMap, uv) : textureMean;
+        texel = effect2.y > 0.5 ? vec3(1.0) : t.rgb;
         if (effect2.y > 0.5) {
             base = vec4(mix(base.rgb, vec3(1.0), t.r), base.a * t.a);
         } else {
@@ -408,7 +410,7 @@ void main() {
         }
         vec3 l = lightDirection.xyz;
         vec3 v = normalize(-vPosition);
-        vec3 glow = emissive.rgb * texture(emissiveMap, uv).rgb;
+        vec3 glow = emissive.rgb * texture(emissiveMap, uv).rgb * (pbr.w > 0.5 ? texel : vec3(1.0));
         float nl = max(dot(n, l), 0.0) * shadow;
         float spec = 0.0;
         if (nl > 0.0 && specular.w > 0.0) {
@@ -814,6 +816,7 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.pbr[0] = p.metallic;
     b.pbr[1] = p.roughness;
     b.pbr[2] = more.normal ? p.normalScale : 0.0f;
+    b.pbr[3] = p.textureModulatesEmission ? 1.0f : 0.0f;
     b.pbr2[0] = more.metallicRoughness ? 1.0f : 0.0f;
     b.pbr2[1] = more.occlusion ? p.occlusionStrength : 0.0f;
     b.effect[0] = p.uvScroll.x;

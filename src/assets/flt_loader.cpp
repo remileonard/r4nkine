@@ -418,6 +418,7 @@ struct File {
 
     int material(const Batch &b) {
         Material mat;
+        mat.textureModulatesEmission = true; // OpenGL 1
         const FMaterial *m = b.material >= 0 ? &materials[b.material] : nullptr;
         if (m) {
             mat.name = "material " + std::to_string(b.material);

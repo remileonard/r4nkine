@@ -424,6 +424,7 @@ struct Loader {
             return it->second;
         }
         Material m;
+        m.textureModulatesEmission = true; // OpenGL 1
         if (hasM) {
             if (id >= 0 && id < (long)objectMaterials.size()) {
                 m = model.materials[objectMaterials[id]];
@@ -455,6 +456,7 @@ struct Loader {
             return it->second;
         }
         Material m;
+        m.textureModulatesEmission = true; // OpenGL 1
         m.name = "colors";
         m.shading = Shading::UNLIT;
         m.diffuse = {1, 1, 1, 1};
@@ -687,6 +689,7 @@ std::shared_ptr<Model> loadGObj(const std::string &path, std::string *error) {
                 v[k].resize(4, 0);
             }
             Material m;
+            m.textureModulatesEmission = true; // OpenGL 1
             m.name = "M" + std::to_string(i);
             m.ambient = {(float)v[0][0], (float)v[0][1], (float)v[0][2]};
             m.diffuse = {(float)v[1][0], (float)v[1][1], (float)v[1][2], (float)v[1][3]};

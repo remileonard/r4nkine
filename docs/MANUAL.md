@@ -713,6 +713,8 @@ The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
 
+In OpenGL 1 (`GL_MODULATE`), the texture multiplies the whole lit color, the emission too. A modern material (glTF) adds the emission after the texture. The loaders of the old formats (Performer, OpenFlight, Designer's Workbench, libgobj) set `Material::textureModulatesEmission`, so that an emissive textured face shows its picture fully lit: the street lamps of the town of perfly (an emission of 0.99, a texture of a lamp) are not white.
+
 The sky of the old databases is a model as the others (the plane of clouds of the town of perfly, the ring of the sky of Hong Kong): lit, it is dark under the sun, and it casts its shadow on all the scene. `markSky(model)` makes its materials unlit, without shadows cast or received: a material or a texture whose name (its letters before the extension) is `sky`, `skydome`, `skybox`, `cloud` or `clouds`. r4fly calls it on each file.
 
 The coordinates of an OpenFlight file are in the units of its header (meters, feet, inches, kilometers, nautical miles). The loader gives them in meters, as the loader of Performer: the root node of each file gets the scale. An external reference in feet in a database in meters has its true size.

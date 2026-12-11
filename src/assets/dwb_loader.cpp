@@ -241,6 +241,7 @@ struct Loader {
             return it->second;
         }
         Material mat;
+        mat.textureModulatesEmission = true; // OpenGL 1
         mat.vertexColors = true;
         mat.diffuse = {1, 1, 1, 1};
         mat.ambient = {1, 1, 1};

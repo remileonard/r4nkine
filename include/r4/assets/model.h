@@ -69,6 +69,9 @@ struct Material {
     // the BLEND texture environment of OpenGL 1 with a white blend color: the grey of the texture takes the color to white,
     // and its alpha multiplies the alpha (the clouds and the sky of OpenFlight); else the texture multiplies the color
     bool textureBlend = false;
+    // the texture multiplies the emission too, as OpenGL 1 (GL_MODULATE: the whole lit color times the texel): a lamp of an old
+    // database, its emission white, shows its picture fully lit. Off (glTF): the emission is added after the texture.
+    bool textureModulatesEmission = false;
     // a detail texture (an index in Model::images): seen where diffuseImage is magnified, it adds its grey minus 0.5 to the
     // color, or with detailModulate multiplies the color by 2 x its grey. It repeats detailScale times on diffuseImage, and
     // comes in from 1 to 16 screen pixels a texel of diffuseImage.

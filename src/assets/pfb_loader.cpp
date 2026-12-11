@@ -679,6 +679,7 @@ struct Builder {
             return it->second;
         }
         Material m;
+        m.textureModulatesEmission = true; // OpenGL 1
         m.name = "gstate " + std::to_string(gs);
         m.shading = lit ? Shading::PHONG : Shading::UNLIT;
         m.diffuse = {1, 1, 1, 1};
