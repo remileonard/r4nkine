@@ -137,6 +137,32 @@ static bool fileExists(const std::string &p) {
     return true;
 }
 
+int markSky(Model &model) {
+    // the name of the file, its letters before its extension: sky, skydome, skybox, cloud or clouds (clouds.pfi, sky.int,
+    // cloud5.inta; not skyscraper.rgb)
+    auto isSky = [](const std::string &name) {
+        const size_t slash = name.find_last_of("/\\");
+        std::string stem;
+        for (size_t i = slash == std::string::npos ? 0 : slash + 1; i < name.size() && name[i] != '.'; i++) {
+            if (std::isalpha((unsigned char)name[i])) {
+                stem += (char)std::tolower((unsigned char)name[i]);
+            }
+        }
+        return stem == "sky" || stem == "skydome" || stem == "skybox" || stem == "cloud" || stem == "clouds";
+    };
+    int count = 0;
+    for (Material &m : model.materials) {
+        const bool sky = isSky(m.name) || (m.diffuseImage >= 0 && m.diffuseImage < (int)model.images.size() && isSky(model.images[m.diffuseImage].name));
+        if (sky) {
+            m.shading = Shading::UNLIT;
+            m.castShadows = false;
+            m.receiveShadows = false;
+            count++;
+        }
+    }
+    return count;
+}
+
 std::string findAsset(const std::string &dir, const std::string &name) {
     if (name.empty()) {
         return {};

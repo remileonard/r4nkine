@@ -233,6 +233,12 @@ const std::vector<std::string> &searchPaths();
 // as given, then by its base name in dir, ../textures, textures and the search paths; empty when not found
 std::string findAsset(const std::string &dir, const std::string &name);
 
+// The sky of the old databases is a model as the others: a dome, a ring or a plane of clouds over the town, lit by the sun and
+// casting its shadow on everything under it. Its materials become unlit, without shadows cast or received: a material or a texture
+// named sky, skydome, skybox, cloud or clouds (in any case, with digits and an extension: clouds.pfi, sky.int, cloud5.inta). Gives
+// the count of the materials changed.
+int markSky(Model &model);
+
 // SGI, PPM/PGM, 5551E, PNG, JPEG, BMP, TGA, GIF, by their content
 bool loadImage(const std::string &path, Image &image, std::string *error = nullptr);
 bool decodeImage(const uint8_t *data, size_t size, Image &image, std::string *error = nullptr);

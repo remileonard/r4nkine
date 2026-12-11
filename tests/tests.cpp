@@ -648,6 +648,26 @@ static scene::NodePtr isectGeode(const std::shared_ptr<render::GpuMesh> &mesh, c
     return g;
 }
 
+// the sky: by the name of its texture or material, unlit and without shadows; not a skyscraper
+static void testMarkSky() {
+    assets::Model m;
+    for (const char *n : {"texture/clouds.pfi", "skyscraper.rgb", "sky.int"}) {
+        assets::Image img;
+        img.name = n;
+        m.images.push_back(img);
+        assets::Material mat;
+        mat.diffuseImage = (int)m.images.size() - 1;
+        m.materials.push_back(mat);
+    }
+    assets::Material dome;
+    dome.name = "SkyDome";
+    m.materials.push_back(dome);
+    CHECK(assets::markSky(m) == 3);
+    CHECK(m.materials[0].shading == assets::Shading::UNLIT && !m.materials[0].castShadows && !m.materials[0].receiveShadows);
+    CHECK(m.materials[1].shading == assets::Shading::PHONG && m.materials[1].castShadows);
+    CHECK(m.materials[2].shading == assets::Shading::UNLIT && m.materials[3].shading == assets::Shading::UNLIT);
+}
+
 // a switch with masks (OpenFlight): the value is a mask, the bit i shows the child i
 static void testSwitchMasks() {
     scene::Switch sw;
@@ -1033,6 +1053,7 @@ int main(int argc, char **argv) {
     testScene();
     testIsect();
     testSwitchMasks();
+    testMarkSky();
     testViewer();
     testCameraPath();
     testPfi();

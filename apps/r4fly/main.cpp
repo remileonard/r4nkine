@@ -615,6 +615,9 @@ int main(int argc, char **argv) {
             continue;
         }
         std::vector<scene::NodePtr> nodes;
+        if (int skies = assets::markSky(*model)) {
+            std::printf("r4fly: %s: %d materials of the sky: unlit, no shadows\n", f.c_str(), skies);
+        }
         scene::NodePtr node = renderer.upload(*model, &nodes);
         if (state >= 0) {
             node->setStateFilter((uint32_t)state);

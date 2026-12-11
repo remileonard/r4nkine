@@ -713,6 +713,8 @@ The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
 
+The sky of the old databases is a model as the others (the plane of clouds of the town of perfly, the ring of the sky of Hong Kong): lit, it is dark under the sun, and it casts its shadow on all the scene. `markSky(model)` makes its materials unlit, without shadows cast or received: a material or a texture whose name (its letters before the extension) is `sky`, `skydome`, `skybox`, `cloud` or `clouds`. r4fly calls it on each file.
+
 The coordinates of an OpenFlight file are in the units of its header (meters, feet, inches, kilometers, nautical miles). The loader gives them in meters, as the loader of Performer: the root node of each file gets the scale. An external reference in feet in a database in meters has its true size.
 
 The subfaces of OpenFlight are decals (`Material::decal`). A subface of a subface has a higher `Material::decalLevel`: the renderer moves each level nearer to the eye than the level under it (a polygon offset of `-level`, `-4 * level`). Thus the marks on a taxiway do not fight with the taxiway, and the taxiway does not fight with the grass.
