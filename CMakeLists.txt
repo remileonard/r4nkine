@@ -58,6 +58,7 @@ add_library(r4nkine
     src/assets/assimp_loader.cpp
     src/scene/node.cpp
     src/scene/isect.cpp
+    src/scene/fixed_step.cpp
     src/render/renderer.cpp
     src/render/viewer.cpp
     src/render/camera_path.cpp

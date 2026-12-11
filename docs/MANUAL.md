@@ -482,11 +482,20 @@ Each node has two callbacks:
 
 Set the callbacks with `setAppCallbacks`. Call `r4::scene::app` to run the traversal.
 
+A callback is any function of a node. Use a class with an `operator()`: the class keeps the data that the callback needs, and the graph calls the object as a function.
+
 ```cpp
+// the APP callback of the plane: its node follows the simulation
+struct PlaneStep {
+    Simulation *simulation;
+    void operator()(r4::scene::Node &node) const {
+        simulation->stepPlane();
+        node.setMatrix(simulation->planeMatrix());
+    }
+};
+
 auto plane = r4::scene::make<r4::scene::Group>();
-plane->setAppCallbacks([&](r4::scene::Node &node) {
-    node.setMatrix(state.planeMatrix());
-});
+plane->setAppCallbacks(PlaneStep{&simulation});
 
 r4::scene::app(*root);
 renderer.render(*root, camera, 0, 0, width, height);
@@ -499,6 +508,26 @@ decor->setAppMask(0);  // the callbacks of decor do not run
 ```
 
 The APP traversal does not use the mask of the camera. A node that the renderer does not draw can still change in the APP traversal.
+
+#### The fixed time step
+
+A simulation (physics, vehicles) must give the same result at all frame rates. Thus, it uses steps of a fixed length, not the time of the frame. `r4::scene::FixedStep` (`r4/scene/fixed_step.h`) adds the time of each frame to an accumulator. `advance` gives the number of whole steps to run. The time less than a step waits for the next frame.
+
+```cpp
+r4::scene::FixedStep fixedStep(1 / 120.0f); // 120 steps a second, 8 steps a frame at most
+
+while (running) {
+    const int steps = fixedStep.advance(frameSeconds);
+    for (int i = 0; i < steps; i++) {
+        r4::scene::app(*root); // one step of the simulation: the callbacks
+    }
+    renderer.render(*root, camera, 0, 0, width, height); // CULL and DRAW
+}
+```
+
+At 60 frames a second, there are two steps in each frame. When a frame is slow, `advance` gives 8 steps at most and drops the time that is late. The simulation then goes slower. It does not try to catch up, because more steps would make the next frames slower too. `alpha()` gives the part of a step that waits, from 0 to 1. Use it to draw a position between the last two steps.
+
+The example `drive` uses this structure. Each car has an APP callback that runs one step of its physics. The group of the cars has an `after` callback that pushes apart the cars that touch. The decor has an APP mask of 0, so the traversal does not go into it.
 
 ### 5.2 Culling and drawing
 

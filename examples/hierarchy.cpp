@@ -127,20 +127,21 @@ int main(int argc, char **argv) {
     auto toggleGear = [&]() {
         gear->setValue(gear->value() == scene::Switch::kAll ? scene::Switch::kNone : scene::Switch::kAll);
     };
-    while (win.poll([&](const SDL_Event &e) {
-        if (e.type != SDL_KEYDOWN) {
-            return;
+    while (win.poll()) {
+        for (const SDL_Event &e : win.events) {
+            if (e.type != SDL_KEYDOWN) {
+                continue;
+            }
+            if (e.key.keysym.sym == SDLK_SPACE) {
+                fire();
+            }
+            if (e.key.keysym.sym == SDLK_r) {
+                reload();
+            }
+            if (e.key.keysym.sym == SDLK_g) {
+                toggleGear();
+            }
         }
-        if (e.key.keysym.sym == SDLK_SPACE) {
-            fire();
-        }
-        if (e.key.keysym.sym == SDLK_r) {
-            reload();
-        }
-        if (e.key.keysym.sym == SDLK_g) {
-            toggleGear();
-        }
-    })) {
         int hanging = 0;
         for (const Missile &m : missiles) {
             hanging += m.pylon != nullptr;

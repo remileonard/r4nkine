@@ -1,5 +1,10 @@
-// drive - a car on a circuit: the app (the input, a small physics engine at a fixed step), ISECT (the wheels and the walls ask
-// the graph where the ground is) and the rendering (a chase or a cockpit camera), each in its own part of the frame.
+// drive - a car on a circuit: the APP phase (the input, a small physics engine at a fixed step), ISECT (the wheels and the walls
+// ask the graph where the ground is) and the rendering (a chase or a cockpit camera). The loop of main:
+//   - the events of the frame (win.poll, then win.events);
+//   - APP: the controls, then fixedStep.advance(dt) steps, each one r4::scene::app(root): the callback of each car (CarStep)
+//     runs one step of its physics, the callback of the group of the cars (CarContacts) pushes apart the cars that touch;
+//   - the camera, the instruments and the panel;
+//   - CULL and DRAW: renderer.render.
 // Usage: drive [circuit.flt or .cflt]. With the circuit of Macau of the SGI demos (Macau/macau.cflt), the car is
 // Macau/models/car2.flt; without a file, a ring of walls made in code and a box car.
 // The car: a rigid body on 4 wheels. Each wheel casts a ray down (its suspension: a spring and a damper), its tire pushes along
@@ -16,10 +21,12 @@
 #include "r4/render/camera_path.h"
 #include "r4/render/renderer.h"
 #include "r4/render/viewer.h"
+#include "r4/scene/fixed_step.h"
 #include "r4/scene/isect.h"
 #include "r4/scene/node.h"
 
 #include <chrono>
+#include <string>
 #include <vector>
 
 namespace {
@@ -336,6 +343,31 @@ struct Pilot {
     }
 };
 
+// a point of the middle line of a stadium (two straights and two half circles), t from 0 to 1 along it, and its direction
+Vec3 stadiumPoint(float t, float straight, float radius, Vec3 &dir) {
+    const float len = 2 * straight + 2 * r4::kPi * radius;
+    float d = t * len;
+    if (d < straight) {
+        dir = {1, 0, 0};
+        return Vec3(-straight / 2 + d, -radius, 0);
+    }
+    d -= straight;
+    if (d < r4::kPi * radius) {
+        const float a = -r4::kPi / 2 + d / radius;
+        dir = {-std::sin(a), std::cos(a), 0};
+        return Vec3(straight / 2 + radius * std::cos(a), radius * std::sin(a), 0);
+    }
+    d -= r4::kPi * radius;
+    if (d < straight) {
+        dir = {-1, 0, 0};
+        return Vec3(straight / 2 - d, radius, 0);
+    }
+    d -= straight;
+    const float a = r4::kPi / 2 + d / radius;
+    dir = {-std::sin(a), std::cos(a), 0};
+    return Vec3(-straight / 2 + radius * std::cos(a), radius * std::sin(a), 0);
+}
+
 // the ring of the circuit made in code: a ground, two walls of red and white blocks, a route along the middle
 void makeRing(r4::render::Renderer &renderer, r4::scene::Group &world, Pilot &pilot) {
     auto ground = r4::scene::make<r4::scene::Geode>();
@@ -343,37 +375,13 @@ void makeRing(r4::render::Renderer &renderer, r4::scene::Group &world, Pilot &pi
     world.addChild(ground);
     const float straight = 160;
     const float radius = 70;
-    auto centerAt = [&](float t, Vec3 &dir) {
-        // a stadium: t from 0 to 1 along the middle line
-        const float len = 2 * straight + 2 * r4::kPi * radius;
-        float d = t * len;
-        if (d < straight) {
-            dir = {1, 0, 0};
-            return Vec3(-straight / 2 + d, -radius, 0);
-        }
-        d -= straight;
-        if (d < r4::kPi * radius) {
-            const float a = -r4::kPi / 2 + d / radius;
-            dir = {-std::sin(a), std::cos(a), 0};
-            return Vec3(straight / 2 + radius * std::cos(a), radius * std::sin(a), 0);
-        }
-        d -= r4::kPi * radius;
-        if (d < straight) {
-            dir = {-1, 0, 0};
-            return Vec3(straight / 2 - d, radius, 0);
-        }
-        d -= straight;
-        const float a = r4::kPi / 2 + d / radius;
-        dir = {-std::sin(a), std::cos(a), 0};
-        return Vec3(-straight / 2 + radius * std::cos(a), radius * std::sin(a), 0);
-    };
     const int blocks = 160;
     const auto red = example::drawable(renderer, example::box({4.1f, 0.6f, 1}), {0.8f, 0.15f, 0.1f, 1});
     const auto white = example::drawable(renderer, example::box({4.1f, 0.6f, 1}), {0.9f, 0.9f, 0.9f, 1});
     std::vector<r4::render::CameraPath::Waypoint> points;
     for (int i = 0; i < blocks; i++) {
         Vec3 dir;
-        const Vec3 c = centerAt((i + 0.5f) / blocks, dir);
+        const Vec3 c = stadiumPoint((i + 0.5f) / blocks, straight, radius, dir);
         const Vec3 side = glm::cross(dir, Vec3(0, 0, 1));
         for (float w : {-8.0f, 8.0f}) {
             auto block = r4::scene::make<r4::scene::Geode>();
@@ -470,6 +478,102 @@ void collideCars(Car &a, Car &b, float massA, float massB) {
         }
     }
 }
+
+// the race: the cars, the world they drive on and the controls of the driver. The APP phase runs its steps: each car has an APP
+// callback (CarStep) that runs one step of its physics, and the group of the cars one (CarContacts) that pushes apart the cars
+// that touch, once all of them moved.
+struct Race {
+    std::vector<Racer> racers; // the player first
+    r4::scene::Node *world = nullptr;
+    Controls driver;       // the keys or the game controller, read once a frame
+    bool autoPilot = true; // the player too follows the route
+    size_t count = 0;      // the cars in the race: all, or the player alone
+    int queries = 0;       // the ISECT queries of the frame
+
+    // one step of the car i: its pilot (or the driver), its physics (ISECT inside), then its nodes follow it
+    void stepRacer(size_t i) {
+        Racer &rc = racers[i];
+        // a pilot slows down behind a car in its way: closer than 25 m ahead, in its lane
+        rc.pilot.limit = 1e9f;
+        for (size_t j = 0; j < count; j++) {
+            const Vec3 d = racers[j].body.position - rc.body.position;
+            const float ahead = glm::dot(d, rc.body.forward());
+            if (j != i && ahead > 2 && ahead < 25 && std::fabs(glm::dot(d, rc.body.right())) < 1.8f) {
+                rc.pilot.limit = std::min(rc.pilot.limit, std::max(racers[j].body.speed(), 0.0f) + (ahead - 8) * 0.5f);
+            }
+        }
+        const Controls c = piloted(i) ? rc.pilot.drive(rc.body, rc.settings) : driver;
+        stepCar(rc.body, *world, c, rc.settings, kStep);
+        queries += rc.body.queries;
+        rc.pose();
+    }
+
+    // the contacts of the cars in the race, once each of them made its step
+    void collide() {
+        for (size_t i = 0; i < count; i++) {
+            for (size_t j = i + 1; j < count; j++) {
+                collideCars(racers[i].body, racers[j].body, racers[i].settings.mass, racers[j].settings.mass);
+            }
+        }
+    }
+
+    bool piloted(size_t i) const {
+        return i > 0 || autoPilot;
+    }
+
+    // the cars in the race are drawn and run their APP callbacks; the others are neither drawn nor moved
+    void setCount(size_t n) {
+        count = n;
+        for (size_t i = 0; i < racers.size(); i++) {
+            racers[i].place->setMask(i < count ? 0xffffffffu : 0);
+            racers[i].place->setAppMask(i < count ? 0xffffffffu : 0);
+        }
+    }
+
+    // once a frame: a car upside down for 2 s, fallen, or a pilot against a wall for 2 s goes back on the route (a little ahead)
+    void checkCars(float dt) {
+        for (size_t i = 0; i < count; i++) {
+            Racer &rc = racers[i];
+            rc.upsideDown = rc.body.up().z < 0.3f ? rc.upsideDown + dt : 0;
+            rc.stuck = piloted(i) && std::fabs(rc.body.speed()) < 0.5f ? rc.stuck + dt : 0;
+            if (rc.upsideDown > 2 || rc.stuck > 2 || rc.body.position.z < rc.pilot.path.at(rc.pilot.s).point.z - 100) {
+                rc.pilot.track(rc.body.position);
+                rc.pilot.s += rc.stuck > 2 ? 5 : 0;
+                rc.reset(*world);
+                rc.upsideDown = rc.stuck = 0;
+                rc.pose();
+            }
+            if (!piloted(i)) {
+                rc.pilot.track(rc.body.position);
+            }
+        }
+    }
+
+    // the player back on the route
+    void resetPlayer() {
+        Racer &player = racers[0];
+        player.pilot.track(player.body.position);
+        player.reset(*world);
+        player.pose();
+    }
+};
+
+// The callbacks of the APP traversal take any function of a node. These are objects with an operator(): a class keeps what
+// the callback needs (the race, the index of the car), and the graph calls it like a function.
+struct CarStep {
+    Race *race;
+    size_t index;
+    void operator()(r4::scene::Node &) const {
+        race->stepRacer(index);
+    }
+};
+
+struct CarContacts {
+    Race *race;
+    void operator()(r4::scene::Node &) const {
+        race->collide();
+    }
+};
 
 // the instruments of the F3 simulator of Macau (models/*.flt): digits of seven segments (OpenFlight switches, a mask for each
 // figure), a bar of the rpm, the gear (auto), the time of the lap, the map with a mark for each car (DOF nodes moved on it)
@@ -626,6 +730,234 @@ void gearbox(float speed, int &gear, float &rpm) {
     rpm = std::max(1500.0f, 7000 * speed / top[gear - 1]);
 }
 
+// the options that the keys and the panel change
+struct Options {
+    bool cockpit = false;
+    bool showGui = true;
+    bool showHud = true;
+    bool others = true;
+};
+
+// the times of the last frames, for the panel
+struct Stats {
+    int steps = 0;
+    double physicsMs = 0;
+    double renderMs = 0;
+};
+
+// the pedals of the keyboard go down in 0.3 s and up in 0.1 s, as a foot
+struct Pedals {
+    float throttle = 0;
+    float brake = 0;
+};
+
+// the lap of the player: the route once more
+struct Lap {
+    float start = 0; // where the lap started, along the route
+    float time = 0;
+    float last = 0;
+
+    void update(float dt, float along, const r4::render::CameraPath &route) {
+        time += dt;
+        if (route.closed() && along - start >= route.length()) {
+            start += route.length();
+            last = time;
+            time = 0;
+        }
+    }
+};
+
+// a key pressed
+void onKey(const SDL_Event &e, Options &options, Race &race) {
+    if (e.type != SDL_KEYDOWN || e.key.repeat) {
+        return;
+    }
+    switch (e.key.keysym.scancode) {
+    case SDL_SCANCODE_M:
+        race.autoPilot = !race.autoPilot;
+        break;
+    case SDL_SCANCODE_C:
+        options.cockpit = !options.cockpit;
+        break;
+    case SDL_SCANCODE_H:
+        options.showHud = !options.showHud;
+        break;
+    case SDL_SCANCODE_R:
+        race.resetPlayer();
+        break;
+    default:
+        if (e.key.keysym.sym == SDLK_F1) {
+            options.showGui = !options.showGui;
+        }
+        break;
+    }
+}
+
+// what the driver asks: the keys (through the pedals) and the game controller; touched: a drive key or the controller is used
+Controls readControls(SDL_GameController *pad, Pedals &pedals, float dt, bool &touched) {
+    const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+    const bool gas = keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W];
+    const bool stop = keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S];
+    pedals.throttle += std::clamp((gas ? 1.0f : 0.0f) - pedals.throttle, -dt / 0.1f, dt / 0.3f);
+    pedals.brake += std::clamp((stop ? 1.0f : 0.0f) - pedals.brake, -dt / 0.1f, dt / 0.3f);
+    Controls in;
+    in.throttle = pedals.throttle;
+    in.brake = pedals.brake;
+    in.steer = (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D] ? 1.0f : 0.0f);
+    if (pad) {
+        const float x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
+        if (std::fabs(x) > 0.1f) {
+            in.steer = -x;
+        }
+        in.throttle = std::max(in.throttle, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.0f);
+        in.brake = std::max(in.brake, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.0f);
+    }
+    touched = gas || stop || in.steer != 0 || in.throttle > 0.05f || in.brake > 0.05f;
+    return in;
+}
+
+// the camera: behind the car (it follows with a delay), or the head of the driver
+void placeCamera(r4::render::Viewer &viewer, const Car &body, bool cockpit, Vec3 &chaseEye, float dt) {
+    if (cockpit) {
+        viewer.setEye(r4::transformPoint(body.matrix(), {0, 0.15f, 0.85f}));
+        const Vec3 f = body.forward();
+        viewer.setAngles(r4::axes::headingOf(f), r4::axes::pitchOf(f), r4::degrees(std::asin(std::clamp(-body.right().z, -1.0f, 1.0f))));
+        return;
+    }
+    const Vec3 back = body.forward() - Vec3(0, 0, body.forward().z);
+    const Vec3 want = body.position - r4::normalize(back) * 7.0f + Vec3(0, 0, 2.2f);
+    chaseEye += (want - chaseEye) * (1 - std::exp(-dt * 5));
+    const Vec3 look = r4::normalize(body.position + Vec3(0, 0, 0.6f) - chaseEye);
+    viewer.setEye(chaseEye);
+    viewer.setAngles(r4::axes::headingOf(look), r4::axes::pitchOf(look), 0);
+}
+
+// the panel: the state of the car, the options, the settings of the player, the times of the frame
+void drawPanel(example::Window &win, Options &options, Race &race, const Lap &lap, const Stats &stats, int gear, float rpm) {
+    Racer &player = race.racers[0];
+    const Car &body = player.body;
+    r4::ui::Context &gui = win.beginGui();
+    gui.beginPanel("drive", {0, 0, 270, (float)win.pointHeight}, "drive");
+    gui.message("arrows or W A S D: drive\nM: auto pilot, C: camera, H: instruments\nR: back on the route, F1: panel");
+    char text[256];
+    std::snprintf(text, sizeof text, "%.0f km/h  gear %d  %.0f rpm  %s\nlap %.1f s, last %.1f s\ndrift %.0f deg, steer %.0f deg", std::fabs(body.speed()) * 3.6f, gear, rpm, race.autoPilot ? "auto pilot" : "driver", lap.time, lap.last, r4::degrees(body.drift), r4::degrees(body.steer));
+    gui.message(text);
+    gui.toggle("Auto Pilot (M)", race.autoPilot);
+    gui.toggle("Cockpit (C)", options.cockpit);
+    gui.toggle("Instruments (H)", options.showHud);
+    gui.toggle("The Other Cars", options.others);
+    gui.toggle("Traction Control", player.settings.tractionControl);
+    gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
+    gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
+    gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
+    gui.slider("Steering (rad)", player.settings.maxSteer, 0.1f, 0.6f, "%.2f");
+    if (gui.button("Back on the Route (R)")) {
+        race.resetPlayer();
+    }
+    std::snprintf(text, sizeof text, "app: %d steps of %.1f ms, %zu cars\n  physics + ISECT %.2f ms\n  %d queries a step, %d walls\nrender: %.2f ms", stats.steps, kStep * 1000, race.count, stats.physicsMs, stats.steps ? race.queries / stats.steps : 0, body.contacts, stats.renderMs);
+    gui.message(text);
+    gui.endPanel();
+    win.endGui();
+}
+
+// the scene, then the instruments over it (no clear, unlit, an orthographic camera)
+void drawFrame(r4::render::Renderer &renderer, example::Window &win, r4::scene::Node &root, const r4::render::Camera &camera, Hud *hud) {
+    renderer.render(root, camera, 0, 0, win.width, win.height);
+    if (hud) {
+        r4::render::Camera hudCamera;
+        hud->layout(hudCamera, win.height > 0 ? (float)win.width / win.height : 1);
+        r4::render::RenderOptions &o = renderer.options();
+        const r4::render::RenderOptions keep = o;
+        o.clear = false;
+        o.lighting = false;
+        o.shadows = false;
+        renderer.render(*hud->root, hudCamera, 0, 0, win.width, win.height);
+        o = keep;
+    }
+}
+
+// the first argument that is not an option (-frames N)
+std::string fileArgument(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (std::string(argv[i]) == "-frames") {
+            i++;
+        } else if (argv[i][0] != '-') {
+            return argv[i];
+        }
+    }
+    return {};
+}
+
+// the circuit of the file and its route (the host route of its *PF comments), else the ring; models: the folder of the cars
+// and of the instruments
+bool loadCircuit(r4::render::Renderer &renderer, const std::string &file, r4::scene::Group &world, r4::render::CameraPath &route, std::string &models) {
+    if (file.empty()) {
+        Pilot ring;
+        makeRing(renderer, world, ring);
+        route = ring.path;
+        return true;
+    }
+    std::string error;
+    auto circuit = r4::assets::loadModel(file, &error);
+    if (!circuit) {
+        std::fprintf(stderr, "drive: %s\n", error.c_str());
+        return false;
+    }
+    world.addChild(renderer.upload(*circuit));
+    for (const r4::assets::Route &r : circuit->routes) {
+        if (r.host && r.points.size() > 2) {
+            std::vector<r4::render::CameraPath::Waypoint> points;
+            for (const r4::assets::RoutePoint &p : r.points) {
+                points.push_back({r4::transformPoint(r.toModel, p.position), p.speed});
+            }
+            route.setWaypoints(points, r.closed);
+            break;
+        }
+    }
+    const size_t slash = file.find_last_of("/\\");
+    models = (slash == std::string::npos ? "" : file.substr(0, slash + 1)) + "models/";
+    return true;
+}
+
+// the player (car2 of Macau) at the back of the grid, the others (car3, car4) ahead of it, in two lanes; each its own copy of
+// its model, so that its wheels spin on their own. Each car is a node under cars, with its APP callback.
+void makeRacers(r4::render::Renderer &renderer, Race &race, r4::scene::Group &cars, const r4::render::CameraPath &route, const std::string &models) {
+    const char *carFiles[5] = {"car2.flt", "car3.flt", "car4.flt", "car3.flt", "car4.flt"};
+    const Vec4 colors[5] = {{0.15f, 0.3f, 0.85f, 1}, {0.85f, 0.2f, 0.15f, 1}, {0.95f, 0.8f, 0.1f, 1}, {0.2f, 0.7f, 0.3f, 1}, {0.9f, 0.9f, 0.9f, 1}};
+    race.racers.resize(5);
+    for (size_t i = 0; i < race.racers.size(); i++) {
+        Racer &rc = race.racers[i];
+        r4::scene::NodePtr car;
+        std::string error;
+        if (!models.empty()) {
+            if (auto m = r4::assets::loadModel(models + carFiles[i], &error)) {
+                car = renderer.upload(*m);
+                rc.frontWheels = car->findChild("g15");
+                rc.rearWheels = car->findChild("g16");
+            }
+        }
+        if (!car) {
+            car = makeBoxCar(renderer, colors[i], rc.frontWheels, rc.rearWheels);
+        }
+        rc.frontRest = rc.frontWheels ? rc.frontWheels->matrix() : Mat4(1.0f);
+        rc.rearRest = rc.rearWheels ? rc.rearWheels->matrix() : Mat4(1.0f);
+        rc.place = r4::scene::make<r4::scene::Group>();
+        rc.place->addChild(car);
+        rc.place->setIsectMask(0); // the cars are not ground nor walls
+        rc.place->setAppCallbacks(CarStep{&race, i});
+        cars.addChild(rc.place);
+        rc.pilot.path = route;
+        rc.pilot.s = 9.0f * (float)i;
+        rc.pilot.lane = i == 0 ? 0 : i % 2 ? 1.2f : -1.2f;
+        // the others are a little slower, each its own pace
+        rc.settings.grip = i == 0 ? 1.6f : 1.45f + 0.04f * (float)i;
+        setupCar(rc.body, rc.settings);
+        rc.reset(*race.world);
+        rc.pose();
+    }
+    cars.setAppCallbacks(nullptr, CarContacts{&race});
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -646,297 +978,96 @@ int main(int argc, char **argv) {
     env.lightDirection = r4::normalize(Vec3{0.4f, 0.5f, -0.75f});
     env.ambient = {0.45f, 0.45f, 0.5f};
     env.clearColor = {0.55f, 0.7f, 0.9f, 1};
+
+    // the graph: the world (the decor, nothing to update: APP skips it) and the cars (each with its APP callback)
     auto root = r4::scene::make<r4::scene::Group>();
     auto world = r4::scene::make<r4::scene::Group>();
+    auto cars = r4::scene::make<r4::scene::Group>();
+    world->setAppMask(0);
     root->addChild(world);
+    root->addChild(cars);
 
-    // the circuit and its route; else the ring
     r4::render::CameraPath route;
-    std::string error;
-    std::string file; // the first argument that is not an option (-frames N)
-    for (int i = 1; i < argc; i++) {
-        if (std::string(argv[i]) == "-frames") {
-            i++;
-        } else if (argv[i][0] != '-') {
-            file = argv[i];
-            break;
-        }
-    }
-    std::string models; // the folder of the cars and of the instruments
-    if (!file.empty()) {
-        auto circuit = r4::assets::loadModel(file, &error);
-        if (!circuit) {
-            std::fprintf(stderr, "drive: %s\n", error.c_str());
-            return 1;
-        }
-        world->addChild(renderer.upload(*circuit));
-        for (const r4::assets::Route &r : circuit->routes) {
-            if (r.host && r.points.size() > 2) {
-                std::vector<r4::render::CameraPath::Waypoint> points;
-                for (const r4::assets::RoutePoint &p : r.points) {
-                    points.push_back({r4::transformPoint(r.toModel, p.position), p.speed});
-                }
-                route.setWaypoints(points, r.closed);
-                break;
-            }
-        }
-        const size_t slash = file.find_last_of("/\\");
-        models = (slash == std::string::npos ? "" : file.substr(0, slash + 1)) + "models/";
-    } else {
-        Pilot ring;
-        makeRing(renderer, *world, ring);
-        route = ring.path;
+    std::string models;
+    if (!loadCircuit(renderer, fileArgument(argc, argv), *world, route, models)) {
+        return 1;
     }
     if (route.empty()) {
         std::vector<r4::render::CameraPath::Waypoint> line = {{{0, 0, 0}, 30}, {{0, 1000, 0}, 30}};
         route.setWaypoints(line, false);
     }
-
-    // the player (car2 of Macau) at the back of the grid, the others (car3, car4) ahead of it, in two lanes; each its own copy
-    // of its model, so that its wheels spin on their own
-    const char *carFiles[5] = {"car2.flt", "car3.flt", "car4.flt", "car3.flt", "car4.flt"};
-    const Vec4 colors[5] = {{0.15f, 0.3f, 0.85f, 1}, {0.85f, 0.2f, 0.15f, 1}, {0.95f, 0.8f, 0.1f, 1}, {0.2f, 0.7f, 0.3f, 1}, {0.9f, 0.9f, 0.9f, 1}};
-    std::vector<Racer> racers(5);
-    for (size_t i = 0; i < racers.size(); i++) {
-        Racer &rc = racers[i];
-        r4::scene::NodePtr car;
-        if (!models.empty()) {
-            if (auto m = r4::assets::loadModel(models + carFiles[i], &error)) {
-                car = renderer.upload(*m);
-                rc.frontWheels = car->findChild("g15");
-                rc.rearWheels = car->findChild("g16");
-            }
-        }
-        if (!car) {
-            car = makeBoxCar(renderer, colors[i], rc.frontWheels, rc.rearWheels);
-        }
-        rc.frontRest = rc.frontWheels ? rc.frontWheels->matrix() : Mat4(1.0f);
-        rc.rearRest = rc.rearWheels ? rc.rearWheels->matrix() : Mat4(1.0f);
-        rc.place = r4::scene::make<r4::scene::Group>();
-        rc.place->addChild(car);
-        rc.place->setIsectMask(0); // the cars are not ground nor walls
-        root->addChild(rc.place);
-        rc.pilot.path = route;
-        rc.pilot.s = 9.0f * (float)i;
-        rc.pilot.lane = i % 2 ? 1.2f : -1.2f;
-        // the others are a little slower, each its own pace
-        rc.settings.grip = i == 0 ? 1.6f : 1.45f + 0.04f * (float)i;
-        setupCar(rc.body, rc.settings);
-        rc.reset(*world);
-    }
-    racers[0].pilot.lane = 0;
-    racers[0].reset(*world);
-    Racer &player = racers[0];
+    Race race;
+    race.world = world.get();
+    makeRacers(renderer, race, *cars, route, models);
+    const Racer &player = race.racers[0];
 
     Hud hud;
     const bool hasHud = !models.empty() && hud.load(renderer, models, route);
-    r4::render::Camera hudCamera;
 
     r4::render::Viewer viewer;
     viewer.world = world.get();
     viewer.setMode(r4::render::Viewer::Mode::FLY);
     viewer.fov = 55;
     r4::render::Camera camera;
-    bool autoPilot = true;
-    bool cockpit = false;
-    bool showGui = true;
-    bool showHud = true;
-    bool others = true;
+    Options options;
+    Stats stats;
+    Pedals pedals;
+    Lap lap;
+    lap.start = player.pilot.s;
     Vec3 chaseEye = player.body.position - player.body.forward() * 7.0f + Vec3(0, 0, 2.5f);
-    float accumulator = 0;
-    double physicsMs = 0;
-    double renderMs = 0;
-    int steps = 0;
-    int queries = 0;
-    float lapStart = player.pilot.s;
-    float lapTime = 0;
-    float lastLap = 0;
-    float throttleKey = 0; // the pedals of the keyboard, 0 to 1
-    float brakeKey = 0;
+    r4::scene::FixedStep fixedStep(kStep);
 
     auto last = std::chrono::steady_clock::now();
-    while (win.poll([&](const SDL_Event &e) {
-        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-            switch (e.key.keysym.scancode) {
-            case SDL_SCANCODE_M:
-                autoPilot = !autoPilot;
-                break;
-            case SDL_SCANCODE_C:
-                cockpit = !cockpit;
-                break;
-            case SDL_SCANCODE_H:
-                showHud = !showHud;
-                break;
-            case SDL_SCANCODE_R:
-                player.pilot.track(player.body.position);
-                player.reset(*world);
-                break;
-            default:
-                if (e.key.keysym.sym == SDLK_F1) {
-                    showGui = !showGui;
-                }
-                break;
-            }
+    while (win.poll()) {
+        for (const SDL_Event &e : win.events) {
+            onKey(e, options, race);
         }
-    })) {
         const auto now = std::chrono::steady_clock::now();
         const float dt = std::min(std::chrono::duration<float>(now - last).count(), 0.1f);
         last = now;
 
-        // ---- the app: the controls, then the physics of the cars at its fixed step (ISECT inside), the contacts of the cars
-        Controls in;
-        const Uint8 *keys = SDL_GetKeyboardState(nullptr);
-        // the keys of the pedals go down in 0.3 s and up in 0.1 s, as a foot
-        const bool gas = keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W];
-        const bool stop = keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S];
-        throttleKey += std::clamp((gas ? 1.0f : 0.0f) - throttleKey, -dt / 0.1f, dt / 0.3f);
-        brakeKey += std::clamp((stop ? 1.0f : 0.0f) - brakeKey, -dt / 0.1f, dt / 0.3f);
-        in.throttle = throttleKey;
-        in.brake = brakeKey;
-        in.steer = (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D] ? 1.0f : 0.0f);
-        if (pad) {
-            const float x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
-            if (std::fabs(x) > 0.1f) {
-                in.steer = -x;
-            }
-            in.throttle = std::max(in.throttle, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) / 32767.0f);
-            in.brake = std::max(in.brake, SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.0f);
+        // ---- APP: the controls, then the steps of the simulation at the fixed step. Each step is one APP traversal: the
+        // callback of each car runs its step (ISECT inside), then the callback of the group pushes apart the cars that touch.
+        bool touched = false;
+        race.driver = readControls(pad, pedals, dt, touched);
+        if (touched) {
+            race.autoPilot = false; // the driver takes over
         }
-        if (gas || stop || in.steer != 0 || in.throttle > 0.05f || in.brake > 0.05f) {
-            autoPilot = false; // the driver takes over
-        }
+        race.setCount(options.others ? race.racers.size() : 1);
+        race.queries = 0;
         const auto t0 = std::chrono::steady_clock::now();
-        const size_t count = others ? racers.size() : 1;
-        accumulator += dt;
-        steps = 0;
-        queries = 0;
-        while (accumulator >= kStep && steps < 8) {
-            for (size_t i = 0; i < count; i++) {
-                Racer &rc = racers[i];
-                // a pilot slows down behind a car in its way: closer than 25 m ahead, in its lane
-                rc.pilot.limit = 1e9f;
-                for (size_t j = 0; j < count; j++) {
-                    const Vec3 d = racers[j].body.position - rc.body.position;
-                    const float ahead = glm::dot(d, rc.body.forward());
-                    if (j != i && ahead > 2 && ahead < 25 && std::fabs(glm::dot(d, rc.body.right())) < 1.8f) {
-                        rc.pilot.limit = std::min(rc.pilot.limit, std::max(racers[j].body.speed(), 0.0f) + (ahead - 8) * 0.5f);
-                    }
-                }
-                const Controls c = i > 0 || autoPilot ? rc.pilot.drive(rc.body, rc.settings) : in;
-                stepCar(rc.body, *world, c, rc.settings, kStep);
-                queries += rc.body.queries;
-            }
-            for (size_t i = 0; i < count; i++) {
-                for (size_t j = i + 1; j < count; j++) {
-                    collideCars(racers[i].body, racers[j].body, racers[i].settings.mass, racers[j].settings.mass);
-                }
-            }
-            accumulator -= kStep;
-            steps++;
+        stats.steps = fixedStep.advance(dt);
+        for (int i = 0; i < stats.steps; i++) {
+            r4::scene::app(*root, 0xffffffffu);
         }
-        accumulator = std::min(accumulator, kStep);
-        for (size_t i = 0; i < count; i++) {
-            Racer &rc = racers[i];
-            const bool piloted = i > 0 || autoPilot;
-            // upside down for 2 s, fallen, or a pilot against a wall for 2 s: back on the route (a little ahead)
-            rc.upsideDown = rc.body.up().z < 0.3f ? rc.upsideDown + dt : 0;
-            rc.stuck = piloted && std::fabs(rc.body.speed()) < 0.5f ? rc.stuck + dt : 0;
-            if (rc.upsideDown > 2 || rc.stuck > 2 || rc.body.position.z < rc.pilot.path.at(rc.pilot.s).point.z - 100) {
-                rc.pilot.track(rc.body.position);
-                rc.pilot.s += rc.stuck > 2 ? 5 : 0;
-                rc.reset(*world);
-                rc.upsideDown = rc.stuck = 0;
-            }
-            if (!piloted) {
-                rc.pilot.track(rc.body.position);
-            }
-            rc.pose();
-            rc.place->setMask(i < count ? 0xffffffffu : 0);
-        }
-        for (size_t i = count; i < racers.size(); i++) {
-            racers[i].place->setMask(0);
-        }
-        // the lap of the player: the route once more
-        lapTime += dt;
-        if (route.closed() && player.pilot.s - lapStart >= route.length()) {
-            lapStart += route.length();
-            lastLap = lapTime;
-            lapTime = 0;
-        }
-        physicsMs = physicsMs * 0.9 + 0.1 * std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        race.checkCars(dt);
+        lap.update(dt, player.pilot.s, route);
+        stats.physicsMs = stats.physicsMs * 0.9 + 0.1 * std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
-        // ---- the camera: behind the car (it follows with a delay), or the head of the driver
-        const Car &body = player.body;
-        if (cockpit) {
-            viewer.setEye(r4::transformPoint(body.matrix(), {0, 0.15f, 0.85f}));
-            const Vec3 f = body.forward();
-            viewer.setAngles(r4::axes::headingOf(f), r4::axes::pitchOf(f), r4::degrees(std::asin(std::clamp(-body.right().z, -1.0f, 1.0f))));
-        } else {
-            const Vec3 back = body.forward() - Vec3(0, 0, body.forward().z);
-            const Vec3 want = body.position - r4::normalize(back) * 7.0f + Vec3(0, 0, 2.2f);
-            chaseEye += (want - chaseEye) * (1 - std::exp(-dt * 5));
-            const Vec3 look = r4::normalize(body.position + Vec3(0, 0, 0.6f) - chaseEye);
-            viewer.setEye(chaseEye);
-            viewer.setAngles(r4::axes::headingOf(look), r4::axes::pitchOf(look), 0);
-        }
-
-        // ---- the instruments
+        // ---- the camera and the instruments
+        placeCamera(viewer, player.body, options.cockpit, chaseEye, dt);
         int gear;
         float rpm;
-        gearbox(body.speed(), gear, rpm);
+        gearbox(player.body.speed(), gear, rpm);
         if (hasHud) {
-            std::vector<Vec3> cars;
-            for (size_t i = 0; i < racers.size(); i++) {
-                cars.push_back(i < count ? racers[i].body.position : Vec3(1e9f));
+            std::vector<Vec3> positions;
+            for (size_t i = 0; i < race.racers.size(); i++) {
+                positions.push_back(i < race.count ? race.racers[i].body.position : Vec3(1e9f));
             }
-            hud.update(body.speed(), gear < 0 ? 0 : gear, rpm, lapTime, cars);
+            hud.update(player.body.speed(), gear < 0 ? 0 : gear, rpm, lap.time, positions);
+        }
+        if (options.showGui) {
+            drawPanel(win, options, race, lap, stats, gear, rpm);
         }
 
-        if (showGui) {
-            r4::ui::Context &gui = win.beginGui();
-            gui.beginPanel("drive", {0, 0, 270, (float)win.pointHeight}, "drive");
-            gui.message("arrows or W A S D: drive\nM: auto pilot, C: camera, H: instruments\nR: back on the route, F1: panel");
-            char text[256];
-            std::snprintf(text, sizeof text, "%.0f km/h  gear %d  %.0f rpm  %s\nlap %.1f s, last %.1f s\ndrift %.0f deg, steer %.0f deg", std::fabs(body.speed()) * 3.6f, gear, rpm, autoPilot ? "auto pilot" : "driver", lapTime, lastLap, r4::degrees(body.drift), r4::degrees(body.steer));
-            gui.message(text);
-            gui.toggle("Auto Pilot (M)", autoPilot);
-            gui.toggle("Cockpit (C)", cockpit);
-            gui.toggle("Instruments (H)", showHud);
-            gui.toggle("The Other Cars", others);
-            gui.toggle("Traction Control", player.settings.tractionControl);
-            gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
-            gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
-            gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
-            gui.slider("Steering (rad)", player.settings.maxSteer, 0.1f, 0.6f, "%.2f");
-            if (gui.button("Back on the Route (R)")) {
-                player.pilot.track(body.position);
-                player.reset(*world);
-            }
-            std::snprintf(text, sizeof text, "app: %d steps of %.1f ms, %zu cars\n  physics + ISECT %.2f ms\n  %d queries a step, %d walls\nrender: %.2f ms", steps, kStep * 1000, count, physicsMs, steps ? queries / steps : 0, body.contacts, renderMs);
-            gui.message(text);
-            gui.endPanel();
-            win.endGui();
-        }
-
-        // ---- the rendering: the scene, then the instruments over it (no clear, unlit, an orthographic camera)
+        // ---- CULL and DRAW: the renderer
         const auto t1 = std::chrono::steady_clock::now();
-        const float aspect = win.height > 0 ? (float)win.width / win.height : 1;
-        viewer.apply(camera, aspect);
-        renderer.render(*root, camera, 0, 0, win.width, win.height);
-        if (hasHud && showHud) {
-            hud.layout(hudCamera, aspect);
-            r4::render::RenderOptions &o = renderer.options();
-            const r4::render::RenderOptions keep = o;
-            o.clear = false;
-            o.lighting = false;
-            o.shadows = false;
-            renderer.render(*hud.root, hudCamera, 0, 0, win.width, win.height);
-            o = keep;
-        }
-        if (showGui) {
+        viewer.apply(camera, win.height > 0 ? (float)win.width / win.height : 1);
+        drawFrame(renderer, win, *root, camera, hasHud && options.showHud ? &hud : nullptr);
+        if (options.showGui) {
             win.drawGui();
         }
-        renderMs = renderMs * 0.9 + 0.1 * std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+        stats.renderMs = stats.renderMs * 0.9 + 0.1 * std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
         win.swap();
     }
     if (pad) {

@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace example {
 
@@ -30,7 +31,7 @@ struct Window {
     float distance = 10;
     r4::render::Orbit orbit;
     bool quit = false;
-    int frames = -1; // -frames N: quit after N frames (the tests)
+    int frames = -1;         // -frames N: quit after N frames (the tests)
     bool escapeQuits = true; // false: the example uses Esc, and sets quit itself
 
     ~Window() {
@@ -72,11 +73,7 @@ struct Window {
         }
         SDL_GL_SetSwapInterval(1);
         std::string error;
-        device = r4::gpu::createGLDevice(
-            [](const char *n) {
-                return SDL_GL_GetProcAddress(n);
-            },
-            &error);
+        device = r4::gpu::createGLDevice(SDL_GL_GetProcAddress, &error);
         if (!device) {
             return fail(error.c_str());
         }
@@ -85,13 +82,17 @@ struct Window {
         return true;
     }
 
-    // false when the window is to close
-    template <class OnEvent> bool poll(OnEvent &&onEvent) {
+    // the events of the frame (keys, mouse), read by poll(): the example goes through them after it
+    std::vector<SDL_Event> events;
+
+    // reads the events of the frame into events; false when the window is to close
+    bool poll() {
         input.pressed = input.released = false;
         input.wheel = 0;
+        events.clear();
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            onEvent(e);
+            events.push_back(e);
             bool mouseTaken = gui->wantsMouse() && !sceneDrag;
             if (e.type == SDL_MOUSEMOTION) {
                 input.mouseX = (float)e.motion.x;
@@ -133,10 +134,6 @@ struct Window {
             quit = true;
         }
         return !quit;
-    }
-    bool poll() {
-        return poll([](const SDL_Event &) {
-        });
     }
 
     // the panels between beginGui() and endGui(); drawGui() after the scene

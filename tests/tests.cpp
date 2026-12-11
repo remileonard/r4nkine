@@ -8,6 +8,7 @@
 #include "r4/render/renderer.h"
 #include "r4/render/camera_path.h"
 #include "r4/render/viewer.h"
+#include "r4/scene/fixed_step.h"
 #include "r4/scene/isect.h"
 #include "r4/scene/node.h"
 
@@ -701,6 +702,17 @@ static void testSuperViewer() {
     fs::remove(file);
 }
 
+// the fixed step of APP: whole steps, the rest waits, a slow frame does not run more than maxSteps
+static void testFixedStep() {
+    scene::FixedStep f(0.01f, 4);
+    CHECK(f.advance(0.025f) == 2 && near(f.alpha(), 0.5f));
+    CHECK(f.advance(0.005f) == 1 && near(f.alpha(), 0.0f));
+    CHECK(f.advance(0.004f) == 0 && near(f.alpha(), 0.4f));
+    CHECK(f.advance(1.0f) == 4 && f.alpha() <= 1.0f);
+    f.reset();
+    CHECK(f.advance(0.0f) == 0 && near(f.alpha(), 0.0f));
+}
+
 // Inventor: a NURBS surface of degree 1 (a square of 2), its texture coordinates made by a TextureCoordinatePlane
 static void testInventorNurbs() {
     namespace fs = std::filesystem;
@@ -1275,6 +1287,7 @@ int main(int argc, char **argv) {
     testOldDWB();
     testInventorBinary();
     testInventorNurbs();
+    testFixedStep();
     testViewer();
     testCameraPath();
     testPfi();

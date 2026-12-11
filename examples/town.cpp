@@ -82,18 +82,19 @@ int main(int argc, char **argv) {
 
     uint64_t last = SDL_GetPerformanceCounter();
     r4::render::Camera camera;
-    while (win.poll([&](const SDL_Event &e) {
-        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-            if (e.key.keysym.scancode == SDL_SCANCODE_F) {
-                viewer.setMode(viewer.mode() == r4::render::Viewer::Mode::FLY ? r4::render::Viewer::Mode::WALK : r4::render::Viewer::Mode::FLY);
-            } else if (e.key.keysym.scancode == SDL_SCANCODE_R) {
-                viewer.home();
-            } else if (e.key.keysym.sym == SDLK_F1) {
-                showGui = !showGui;
+    while (win.poll()) {
+        for (const SDL_Event &e : win.events) {
+            if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+                if (e.key.keysym.scancode == SDL_SCANCODE_F) {
+                    viewer.setMode(viewer.mode() == r4::render::Viewer::Mode::FLY ? r4::render::Viewer::Mode::WALK : r4::render::Viewer::Mode::FLY);
+                } else if (e.key.keysym.scancode == SDL_SCANCODE_R) {
+                    viewer.home();
+                } else if (e.key.keysym.sym == SDLK_F1) {
+                    showGui = !showGui;
+                }
             }
+            input.handle(e, viewer, showGui && win.gui->wantsMouse());
         }
-        input.handle(e, viewer, showGui && win.gui->wantsMouse());
-    })) {
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min((float)(now - last) / (float)SDL_GetPerformanceFrequency(), 0.1f);
         last = now;
