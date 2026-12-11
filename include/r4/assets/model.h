@@ -262,6 +262,8 @@ std::shared_ptr<Model> loadDWB(const std::string &path, std::string *error);
 std::shared_ptr<Model> loadGSet(const std::string &path, std::string *error);
 // OpenFlight (.flt), versions 11, 12 and 14.2, with its external references
 std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error);
+// the SuperViewer model files of SGI (.sv): materials, textures, models of polygons (concave ones too)
+std::shared_ptr<Model> loadSV(const std::string &path, std::string *error);
 // glTF 2.0 (.gltf, .glb)
 std::shared_ptr<Model> loadGLTF(const std::string &path, std::string *error);
 // the other formats, read by Assimp when R4nkine is built with it (R4_WITH_ASSIMP); loadModel uses it for the extensions without a loader

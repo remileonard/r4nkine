@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace r4;
@@ -227,7 +228,7 @@ static void testLegacyFormats(const std::string &dir) {
     std::string err;
     auto ext = assets::modelExtensions();
     // the 12 formats of R4nkine first, then those of Assimp when it is there
-    CHECK(ext.size() >= 12 && ext[0] == "obj" && ext[9] == "cflt" && ext[11] == "glb");
+    CHECK(ext.size() >= 13 && ext[0] == "obj" && ext[9] == "cflt" && ext[10] == "sv" && ext[12] == "glb");
 
     auto d = assets::loadModel(dir + "/plane.d", &err);
     CHECK(d != nullptr);
@@ -668,6 +669,34 @@ static void testMarkSky() {
     CHECK(m.materials[2].shading == assets::Shading::UNLIT && m.materials[3].shading == assets::Shading::UNLIT);
 }
 
+// a SuperViewer file: a material, a model with an L (concave) cut into 4 triangles of the same area as the L
+static void testSuperViewer() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_l.sv";
+    {
+        std::ofstream out(file);
+        out << "/* SuperViewer Model File\nmaterial 1  0.2 0.2 0.2  0.8 0.1 0.1  0 0 0  10  0 0 0\nmodel L\nmaterial 1\nbackface on\nconcave\n"
+               "poly3d 7\n0 0 0\n2 0 0\n2 1 0\n1 1 0\n1 2 0\n0 2 0\n0 0 0\nendmodel\n";
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1 && m->nodes.size() == 2 && m->nodes[1].name == "L");
+    if (m && !m->meshes.empty()) {
+        const assets::Mesh &mesh = m->meshes[0];
+        float area = 0;
+        bool up = true;
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+            const Vec3 n = cross(mesh.vertices[mesh.indices[t + 1]].position - a, mesh.vertices[mesh.indices[t + 2]].position - a);
+            area += 0.5f * length(n);
+            up = up && n.z > 0;
+        }
+        CHECK(mesh.indices.size() == 12 && near(area, 3) && up);
+        CHECK(!m->materials[mesh.material].doubleSided && near(m->materials[mesh.material].diffuse.x, 0.8f));
+    }
+    fs::remove(file);
+}
+
 // a switch with masks (OpenFlight): the value is a mask, the bit i shows the child i
 static void testSwitchMasks() {
     scene::Switch sw;
@@ -1054,6 +1083,7 @@ int main(int argc, char **argv) {
     testIsect();
     testSwitchMasks();
     testMarkSky();
+    testSuperViewer();
     testViewer();
     testCameraPath();
     testPfi();

@@ -697,6 +697,7 @@ R4nkine has loaders for these formats:
 | Designer's Workbench | `.dwb` | `loadDWB` |
 | OpenFlight, versions 11, 12 and 14.2 | `.flt` | `loadFLT` |
 | Compressed OpenFlight of the SGI demos | `.cflt` | `loadFLT` |
+| SuperViewer of SGI | `.sv` | `loadSV` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
 
@@ -741,6 +742,8 @@ The loader also reads the eyepoint palette (version 14.2) of the top file into `
 A switch of OpenFlight has masks: each mask shows a set of its children (a digit of seven segments has a mask for each figure). The loader gives them in `Node::switchMasks` (`switchWords` words for each mask, the bit i for the child i) and the mask of the file in `switchValue`. `scene::Switch::setMasks` keeps them, and the value of the switch is then a mask. A DOF of OpenFlight is a group: a program finds it by its name and moves it (the marks of the map of `drive`).
 
 A group whose name starts with `templat` is not shown: it holds the drawings that the modeler put around the model (the 747 of Hong Kong has one).
+
+A SuperViewer file (`.sv`, the Flintstones car of the data of Performer) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, `material N`, `texture N` and `backface on` (the back faces culled) apply to the polygons that follow: `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts every polygon into triangles by ears in its plane, so the concave polygons (`concave`) are right. The lights of the file are not read.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
