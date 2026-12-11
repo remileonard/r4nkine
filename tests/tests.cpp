@@ -701,6 +701,35 @@ static void testSuperViewer() {
     fs::remove(file);
 }
 
+// Inventor: a NURBS surface of degree 1 (a square of 2), its texture coordinates made by a TextureCoordinatePlane
+static void testInventorNurbs() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_nurbs.iv";
+    {
+        std::ofstream out(file);
+        out << "#Inventor V2.1 ascii\n\nSeparator {\n  TextureCoordinatePlane { directionS 0.5 0 0 directionT 0 0.5 0 }\n"
+               "  Coordinate3 { point [ 0 0 0, 2 0 0, 0 2 0, 2 2 0 ] }\n"
+               "  NurbsSurface { numUControlPoints 2 numVControlPoints 2 uKnotVector [ 0, 0, 1, 1 ] vKnotVector [ 0, 0, 1, 1 ] }\n}\n";
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1);
+    if (m && m->meshes.size() == 1) {
+        const assets::Mesh &mesh = m->meshes[0];
+        float area = 0;
+        bool uv = true;
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+            area += 0.5f * length(cross(mesh.vertices[mesh.indices[t + 1]].position - a, mesh.vertices[mesh.indices[t + 2]].position - a));
+        }
+        for (const assets::Vertex &v : mesh.vertices) {
+            uv = uv && near(v.uv.x, v.position.x * 0.5f) && near(v.uv.y, v.position.y * 0.5f);
+        }
+        CHECK(near(area, 4) && near(mesh.bounds.max.x, 2) && uv);
+    }
+    fs::remove(file);
+}
+
 // a binary Inventor 2.1 file: a Separator, a face set with its vertices in a VertexProperty
 static void testInventorBinary() {
     namespace fs = std::filesystem;
@@ -1245,6 +1274,7 @@ int main(int argc, char **argv) {
     testInventor();
     testOldDWB();
     testInventorBinary();
+    testInventorNurbs();
     testViewer();
     testCameraPath();
     testPfi();

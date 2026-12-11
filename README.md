@@ -33,7 +33,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | OpenFlight | `.flt`, `.cflt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr` (wrap, point filters, the BLEND environment, detail textures); `.cflt`, the compressed OpenFlight of the SGI demos (the file names compressed by their beginning); the `*PF` routes (vehicles and paths of the eye) and the saved views |
   | line drawings | `.gset` | the head-up display of Mekton |
   | SuperViewer | `.sv` | the Flintstones car of the data of Performer, the X-29 (materials, textures, concave polygons, transparency) |
-  | Open Inventor | `.iv` | ASCII and binary, 1.0 to 2.1 (VertexProperty): separators, DEF/USE, transforms, materials and bindings, the primitives, face, strip, line and point sets, textures; the engines Rotor, Pendulum and Shuttle move in r4fly |
+  | Open Inventor | `.iv` | ASCII and binary, 1.0 to 2.1 (VertexProperty, NURBS surfaces and curves, planar texture coordinates): separators, DEF/USE, transforms, materials and bindings, the primitives, face, strip, line and point sets, textures; the engines Rotor, Pendulum and Shuttle move in r4fly |
   | glTF 2.0 | `.gltf`, `.glb` | today's assets (cgltf) |
   | the others | `.fbx`, `.dae`, `.3ds`, `.lwo`, `.ply`, `.stl`, `.x`, `.blend`, `.ac`, `.md2`... | every format of [Assimp](https://github.com/assimp/assimp) that R4nkine does not read itself (`assimp` feature) |
 

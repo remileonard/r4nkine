@@ -231,11 +231,124 @@ struct Parser {
 std::string fieldType(const std::string &node, const std::string &field) {
     // Mx: a list (its count first); f float, v2 v3 v4, r rotation (axis, angle), m matrix, i a word, s string (the enums
     // too), img image, node
-    static const std::map<std::string, std::string> byNode = {{"Coordinate4.point", "Mv4"}, {"TextureCoordinate2.point", "Mv2"}, {"Complexity.value", "f"}, {"Text2.string", "Ms"}, {"Text3.string", "Ms"}, {"AsciiText.string", "Ms"}, {"AsciiText.width", "Mf"}, {"Text3.width", "Mf"}, {"MultipleCopy.matrix", "Mm"}, {"Blinker.whichChild", "i"}, {"Label.label", "s"}};
-    static const std::map<std::string, std::string> byField = {{"translation", "v3"}, {"rotation", "r"},    {"scaleFactor", "v3"},  {"scaleOrientation", "r"}, {"center", "v3"}, {"angle", "f"},        {"axis", "s"},        {"matrix", "m"},         {"ambientColor", "Mv3"}, {"diffuseColor", "Mv3"},     {"specularColor", "Mv3"},   {"emissiveColor", "Mv3"},  {"shininess", "Mf"},   {"transparency", "Mf"},     {"rgb", "Mv3"},          {"value", "s"},         {"model", "s"},    {"vertexOrdering", "s"}, {"shapeType", "s"},  {"faceType", "s"},     {"creaseAngle", "f"},     {"type", "s"},          {"textureQuality", "f"}, {"style", "s"},         {"pointSize", "f"},          {"lineWidth", "f"},     {"linePattern", "i"},  {"point", "Mv3"},      {"vector", "Mv3"},     {"filename", "s"},     {"image", "img"},         {"wrapS", "s"},        {"wrapT", "s"},       {"blendColor", "v3"},
-                                                               {"width", "f"},        {"height", "f"},      {"depth", "f"},         {"radius", "f"},           {"parts", "s"},   {"bottomRadius", "f"}, {"coordIndex", "Mi"}, {"materialIndex", "Mi"}, {"normalIndex", "Mi"},   {"textureCoordIndex", "Mi"}, {"vertexProperty", "node"}, {"startIndex", "i"},       {"numVertices", "Mi"}, {"verticesPerColumn", "i"}, {"verticesPerRow", "i"}, {"numPoints", "i"},     {"vertex", "Mv3"}, {"normal", "Mv3"},       {"texCoord", "Mv2"}, {"orderedRGBA", "Mi"}, {"materialBinding", "s"}, {"normalBinding", "s"}, {"string", "s"},         {"renderCaching", "s"}, {"boundingBoxCaching", "s"}, {"renderCulling", "s"}, {"pickCulling", "s"},  {"whichChild", "i"},   {"range", "Mf"},       {"screenArea", "Mf"},  {"viewportMapping", "s"}, {"position", "v3"},    {"orientation", "r"}, {"aspectRatio", "f"},
-                                                               {"nearDistance", "f"}, {"farDistance", "f"}, {"focalDistance", "f"}, {"heightAngle", "f"},      {"on", "i"},      {"intensity", "f"},    {"color", "v3"},      {"direction", "v3"},     {"location", "v3"},      {"dropOffRate", "f"},        {"cutOffAngle", "f"},       {"ambientIntensity", "f"}, {"attenuation", "v3"}, {"fogType", "s"},           {"fogColor", "v3"},      {"fogVisibility", "f"}, {"units", "s"},    {"name", "s"},           {"size", "f"},       {"spacing", "f"},      {"justification", "s"},   {"speed", "f"},         {"rotation0", "r"},      {"rotation1", "r"},     {"translation0", "v3"},      {"translation1", "v3"}, {"numElements1", "i"}, {"numElements2", "i"}, {"numElements3", "i"}, {"separation1", "v3"}, {"separation2", "v3"},    {"separation3", "v3"}, {"origin", "s"},      {"policy", "s"},
-                                                               {"label", "s"}};
+    static const std::map<std::string, std::string> byNode = {{"Coordinate4.point", "Mv4"}, {"TextureCoordinate2.point", "Mv2"}, {"Complexity.value", "f"}, {"Text2.string", "Ms"}, {"Text3.string", "Ms"}, {"AsciiText.string", "Ms"}, {"AsciiText.width", "Mf"}, {"Text3.width", "Mf"}, {"MultipleCopy.matrix", "Mm"}, {"Blinker.whichChild", "i"}, {"Label.label", "s"}, {"Texture2Transform.translation", "v2"}, {"Texture2Transform.rotation", "f"}, {"Texture2Transform.scaleFactor", "v2"}, {"Texture2Transform.center", "v2"}, {"ProfileCoordinate2.point", "Mv2"}, {"ProfileCoordinate3.point", "Mv3"}};
+    static const std::map<std::string, std::string> byField = {{"translation", "v3"},
+                                                               {"rotation", "r"},
+                                                               {"scaleFactor", "v3"},
+                                                               {"scaleOrientation", "r"},
+                                                               {"center", "v3"},
+                                                               {"angle", "f"},
+                                                               {"axis", "s"},
+                                                               {"matrix", "m"},
+                                                               {"ambientColor", "Mv3"},
+                                                               {"diffuseColor", "Mv3"},
+                                                               {"specularColor", "Mv3"},
+                                                               {"emissiveColor", "Mv3"},
+                                                               {"shininess", "Mf"},
+                                                               {"transparency", "Mf"},
+                                                               {"rgb", "Mv3"},
+                                                               {"value", "s"},
+                                                               {"model", "s"},
+                                                               {"vertexOrdering", "s"},
+                                                               {"shapeType", "s"},
+                                                               {"faceType", "s"},
+                                                               {"creaseAngle", "f"},
+                                                               {"type", "s"},
+                                                               {"textureQuality", "f"},
+                                                               {"style", "s"},
+                                                               {"pointSize", "f"},
+                                                               {"lineWidth", "f"},
+                                                               {"linePattern", "i"},
+                                                               {"point", "Mv3"},
+                                                               {"vector", "Mv3"},
+                                                               {"filename", "s"},
+                                                               {"image", "img"},
+                                                               {"wrapS", "s"},
+                                                               {"wrapT", "s"},
+                                                               {"blendColor", "v3"},
+                                                               {"width", "f"},
+                                                               {"height", "f"},
+                                                               {"depth", "f"},
+                                                               {"radius", "f"},
+                                                               {"parts", "s"},
+                                                               {"bottomRadius", "f"},
+                                                               {"coordIndex", "Mi"},
+                                                               {"materialIndex", "Mi"},
+                                                               {"normalIndex", "Mi"},
+                                                               {"textureCoordIndex", "Mi"},
+                                                               {"vertexProperty", "node"},
+                                                               {"startIndex", "i"},
+                                                               {"numVertices", "Mi"},
+                                                               {"verticesPerColumn", "i"},
+                                                               {"verticesPerRow", "i"},
+                                                               {"numPoints", "i"},
+                                                               {"vertex", "Mv3"},
+                                                               {"normal", "Mv3"},
+                                                               {"texCoord", "Mv2"},
+                                                               {"orderedRGBA", "Mi"},
+                                                               {"materialBinding", "s"},
+                                                               {"normalBinding", "s"},
+                                                               {"string", "s"},
+                                                               {"renderCaching", "s"},
+                                                               {"boundingBoxCaching", "s"},
+                                                               {"renderCulling", "s"},
+                                                               {"pickCulling", "s"},
+                                                               {"whichChild", "i"},
+                                                               {"range", "Mf"},
+                                                               {"screenArea", "Mf"},
+                                                               {"viewportMapping", "s"},
+                                                               {"position", "v3"},
+                                                               {"orientation", "r"},
+                                                               {"aspectRatio", "f"},
+                                                               {"nearDistance", "f"},
+                                                               {"farDistance", "f"},
+                                                               {"focalDistance", "f"},
+                                                               {"heightAngle", "f"},
+                                                               {"on", "i"},
+                                                               {"intensity", "f"},
+                                                               {"color", "v3"},
+                                                               {"direction", "v3"},
+                                                               {"location", "v3"},
+                                                               {"dropOffRate", "f"},
+                                                               {"cutOffAngle", "f"},
+                                                               {"ambientIntensity", "f"},
+                                                               {"attenuation", "v3"},
+                                                               {"fogType", "s"},
+                                                               {"fogColor", "v3"},
+                                                               {"fogVisibility", "f"},
+                                                               {"units", "s"},
+                                                               {"name", "s"},
+                                                               {"size", "f"},
+                                                               {"spacing", "f"},
+                                                               {"justification", "s"},
+                                                               {"speed", "f"},
+                                                               {"rotation0", "r"},
+                                                               {"rotation1", "r"},
+                                                               {"translation0", "v3"},
+                                                               {"translation1", "v3"},
+                                                               {"numElements1", "i"},
+                                                               {"numElements2", "i"},
+                                                               {"numElements3", "i"},
+                                                               {"separation1", "v3"},
+                                                               {"separation2", "v3"},
+                                                               {"separation3", "v3"},
+                                                               {"origin", "s"},
+                                                               {"policy", "s"},
+                                                               {"label", "s"},
+                                                               {"directionS", "v3"},
+                                                               {"directionT", "v3"},
+                                                               {"numUControlPoints", "i"},
+                                                               {"numVControlPoints", "i"},
+                                                               {"numSControlPoints", "i"},
+                                                               {"numTControlPoints", "i"},
+                                                               {"uKnotVector", "Mf"},
+                                                               {"vKnotVector", "Mf"},
+                                                               {"sKnotVector", "Mf"},
+                                                               {"tKnotVector", "Mf"},
+                                                               {"numControlPoints", "i"},
+                                                               {"knotVector", "Mf"},
+                                                               {"index", "Mi"},
+                                                               {"linkage", "s"}};
     auto it = byNode.find(node + "." + field);
     if (it != byNode.end()) {
         return it->second;
@@ -493,9 +606,19 @@ struct State {
     std::string normalBinding = "DEFAULT";
     bool baseColor = false; // LightModel BASE_COLOR: unlit
     std::vector<Vec3> coords;
+    std::vector<float> weights; // of Coordinate4 (the rational NURBS), 1 for Coordinate3
     std::vector<Vec3> normals;
     std::vector<Vec2> uvs;
     int image = -1;
+    // the texture coordinates made by the state: none, TextureCoordinatePlane (s and t along two directions of the
+    // object), TextureCoordinateEnvironment (a sphere map)
+    enum class TexGen {
+        NONE,
+        PLANE,
+        ENVIRONMENT
+    } texGen = TexGen::NONE;
+    Vec3 directionS{1, 0, 0};
+    Vec3 directionT{0, 1, 0};
     bool clockwise = false;
     bool solid = false; // COUNTERCLOCKWISE or CLOCKWISE and SOLID: the back faces culled
     float crease = 0;   // radians
@@ -515,6 +638,7 @@ struct Builder {
     std::string dir;
     std::map<std::string, int> materials;
     std::map<std::string, int> images;
+    std::map<const IvNode *, int> inlineImages; // the images in the file, by their node (one node, USE many times)
     int files = 0;
 
     int newNode(int parent, const std::string &name, const Mat4 &local = Mat4(1.0f)) {
@@ -530,7 +654,7 @@ struct Builder {
     int material(const State &s, bool colors) {
         char key[512];
         const Vec3 d = colors ? Vec3(1.0f) : s.diffuse[0];
-        std::snprintf(key, sizeof key, "%g %g %g|%g %g %g|%g %g %g|%g %g %g|%g %g|%d %d %d %d", d.x, d.y, d.z, s.ambient.x, s.ambient.y, s.ambient.z, s.specular.x, s.specular.y, s.specular.z, s.emissive.x, s.emissive.y, s.emissive.z, s.shininess, s.transparency, s.baseColor, s.image, s.solid, colors);
+        std::snprintf(key, sizeof key, "%g %g %g|%g %g %g|%g %g %g|%g %g %g|%g %g|%d %d %d %d %d", d.x, d.y, d.z, s.ambient.x, s.ambient.y, s.ambient.z, s.specular.x, s.specular.y, s.specular.z, s.emissive.x, s.emissive.y, s.emissive.z, s.shininess, s.transparency, s.baseColor, s.image, s.solid, colors, (int)s.texGen);
         auto it = materials.find(key);
         if (it != materials.end()) {
             return it->second;
@@ -544,6 +668,7 @@ struct Builder {
         m.shininess = std::fmax(s.shininess * 128, 1.0f);
         m.shading = s.baseColor ? Shading::UNLIT : Shading::PHONG;
         m.doubleSided = !s.solid;
+        m.sphereMap = s.texGen == State::TexGen::ENVIRONMENT;
         m.vertexColors = colors;
         if (s.transparency > 0) {
             m.alpha = AlphaMode::BLEND;
@@ -564,6 +689,12 @@ struct Builder {
 
     int texture(const IvNode &n) {
         const std::string file = n.word("filename");
+        if (file.empty()) {
+            auto it = inlineImages.find(&n);
+            if (it != inlineImages.end()) {
+                return it->second;
+            }
+        }
         Image img;
         if (!file.empty()) {
             auto it = images.find(file);
@@ -605,6 +736,8 @@ struct Builder {
         model.images.push_back(std::move(img));
         if (!file.empty()) {
             images[file] = i;
+        } else {
+            inlineImages[&n] = i;
         }
         return i;
     }
@@ -901,6 +1034,18 @@ struct Builder {
 
     // the vertices of a shape in its VertexProperty (Inventor 2.1): they replace those of the state
     void shape(State &s, const IvNode &n) {
+        const size_t first = model.meshes.size();
+        shapeWithVertices(s, n);
+        if (s.texGen == State::TexGen::PLANE) {
+            for (size_t m = first; m < model.meshes.size(); m++) {
+                for (Vertex &v : model.meshes[m].vertices) {
+                    v.uv = Vec2(dot(v.position, s.directionS), dot(v.position, s.directionT));
+                }
+            }
+        }
+    }
+
+    void shapeWithVertices(State &s, const IvNode &n) {
         const IvNode *vp = n.nodeField("vertexProperty");
         if (!vp) {
             shapeOf(s, n);
@@ -1015,6 +1160,10 @@ struct Builder {
                 }
             }
             lines(s, n, pls);
+        } else if (t == "NurbsSurface") {
+            nurbsSurface(s, n);
+        } else if (t == "NurbsCurve") {
+            nurbsCurve(s, n);
         } else if (t == "PointSet") {
             const int at = (int)n.number("startIndex", 0);
             int count = (int)n.number("numPoints", -1);
@@ -1029,8 +1178,132 @@ struct Builder {
         }
     }
 
+    // the B-spline basis function i of the order (degree + 1) at u
+    static double basis(const std::vector<float> &knots, int order, int i, double u) {
+        std::vector<double> N(order);
+        for (int j = 0; j < order; j++) {
+            const double a = knots[i + j], b = knots[i + j + 1];
+            N[j] = (u >= a && u < b) || (u == knots.back() && u > a && u <= b) ? 1 : 0;
+        }
+        for (int k = 2; k <= order; k++) {
+            for (int j = 0; j + k - 1 < order; j++) {
+                const double d1 = knots[i + j + k - 1] - knots[i + j];
+                const double d2 = knots[i + j + k] - knots[i + j + 1];
+                N[j] = (d1 > 0 ? (u - knots[i + j]) / d1 * N[j] : 0) + (d2 > 0 ? (knots[i + j + k] - u) / d2 * N[j + 1] : 0);
+            }
+        }
+        return N[0];
+    }
+
+    // the knots of a NURBS along one direction: its order (degree + 1) and its range
+    struct Spline {
+        std::vector<float> knots;
+        int count = 0;
+        int order = 0;
+        double start = 0, end = 0;
+        Spline(std::vector<float> k, int n) : knots(std::move(k)), count(n) {
+            order = (int)knots.size() - n;
+            if (order >= 1 && n >= order) {
+                start = knots[order - 1];
+                end = knots[n];
+            }
+        }
+        bool valid() const {
+            return count > 0 && order >= 1 && count >= order && end > start;
+        }
+        std::vector<double> at(double u) const {
+            std::vector<double> b(count);
+            for (int i = 0; i < count; i++) {
+                b[i] = basis(knots, order, i, u);
+            }
+            return b;
+        }
+    };
+
+    // NurbsSurface: the points of Coordinate3 or Coordinate4 (rational), numVControlPoints rows of numUControlPoints; a grid
+    // of triangles (the trimming profiles are not applied)
+    void nurbsSurface(State &s, const IvNode &n) {
+        const int nu = (int)n.number("numUControlPoints", 0);
+        const int nv = (int)n.number("numVControlPoints", 0);
+        const Spline su(n.floats("uKnotVector"), nu), sv(n.floats("vKnotVector"), nv);
+        if (!su.valid() || !sv.valid() || nu * nv > (int)s.coords.size()) {
+            return;
+        }
+        const int per = std::max(2, (int)std::lround(4 + 12 * s.complexity));
+        const int UN = std::min(200, (nu - su.order + 1) * per), VN = std::min(200, (nv - sv.order + 1) * per);
+        std::vector<Vec3> grid((size_t)(UN + 1) * (VN + 1));
+        for (int b = 0; b <= VN; b++) {
+            const auto bv = sv.at(sv.start + (sv.end - sv.start) * b / VN);
+            for (int a = 0; a <= UN; a++) {
+                const auto bu = su.at(su.start + (su.end - su.start) * a / UN);
+                glm::dvec3 p(0.0);
+                double w = 0;
+                for (int j = 0; j < nv; j++) {
+                    for (int i = 0; i < nu; i++) {
+                        const double k = bu[i] * bv[j];
+                        if (k != 0) {
+                            const int c = j * nu + i;
+                            const double wc = c < (int)s.weights.size() ? s.weights[c] : 1;
+                            p += k * wc * glm::dvec3(s.coords[c]);
+                            w += k * wc;
+                        }
+                    }
+                }
+                grid[(size_t)b * (UN + 1) + a] = Vec3(w != 0 ? p / w : p);
+            }
+        }
+        auto at = [&](int a, int b) {
+            return grid[(size_t)b * (UN + 1) + a];
+        };
+        Mesh &m = newMesh(s, n.name.empty() ? n.type : n.name, false);
+        for (int b = 0; b <= VN; b++) {
+            for (int a = 0; a <= UN; a++) {
+                const Vec3 du = at(std::min(a + 1, UN), b) - at(std::max(a - 1, 0), b);
+                const Vec3 dv = at(a, std::min(b + 1, VN)) - at(a, std::max(b - 1, 0));
+                const Vec3 nn = cross(du, dv);
+                m.vertices.push_back(vtx(at(a, b), length(nn) > 1e-12f ? normalize(nn) : Vec3(0, 1, 0), {(float)a / UN, (float)b / VN}));
+            }
+        }
+        for (int b = 0; b < VN; b++) {
+            for (int a = 0; a < UN; a++) {
+                const uint32_t i0 = b * (UN + 1) + a, i1 = i0 + 1, i2 = i0 + UN + 1, i3 = i2 + 1;
+                m.indices.insert(m.indices.end(), {i0, i1, i3, i0, i3, i2});
+            }
+        }
+    }
+
+    // NurbsCurve: lines through its points
+    void nurbsCurve(State &s, const IvNode &n) {
+        const int nc = (int)n.number("numControlPoints", 0);
+        const Spline sp(n.floats("knotVector"), nc);
+        if (!sp.valid() || nc > (int)s.coords.size()) {
+            return;
+        }
+        const int N = std::min(400, (nc - sp.order + 1) * std::max(2, (int)std::lround(4 + 12 * s.complexity)));
+        Mesh &m = newMesh(s, n.name.empty() ? n.type : n.name, false, Primitive::LINES);
+        Vec3 last(0.0f);
+        for (int a = 0; a <= N; a++) {
+            const auto b = sp.at(sp.start + (sp.end - sp.start) * a / N);
+            glm::dvec3 p(0.0);
+            double w = 0;
+            for (int i = 0; i < nc; i++) {
+                const double wc = i < (int)s.weights.size() ? s.weights[i] : 1;
+                p += b[i] * wc * glm::dvec3(s.coords[i]);
+                w += b[i] * wc;
+            }
+            const Vec3 q(w != 0 ? p / w : p);
+            if (a > 0) {
+                for (const Vec3 &e : {last, q}) {
+                    m.indices.push_back((uint32_t)m.vertices.size());
+                    m.vertices.push_back(vtx(e, Vec3(0, 1, 0), {0, 0}));
+                }
+            }
+            last = q;
+        }
+    }
+
     bool isShape(const std::string &t) const {
-        return t == "Cube" || t == "Sphere" || t == "Cylinder" || t == "Cone" || t == "IndexedFaceSet" || t == "IndexedTriangleStripSet" || t == "FaceSet" || t == "TriangleStripSet" || t == "QuadMesh" || t == "IndexedLineSet" || t == "LineSet" || t == "PointSet";
+        return t == "Cube" || t == "Sphere" || t == "Cylinder" || t == "Cone" || t == "IndexedFaceSet" || t == "IndexedTriangleStripSet" || t == "FaceSet" || t == "TriangleStripSet" || t == "QuadMesh" || t == "IndexedLineSet" || t == "LineSet" || t == "PointSet" || t == "NurbsSurface" || t == "NurbsCurve";
     }
 
     void children(State &s, const IvNode &n, int depth) {
@@ -1215,9 +1488,11 @@ struct Builder {
             const auto v = n.floats("point");
             const size_t k = t == "Coordinate3" ? 3 : 4;
             s.coords.clear();
+            s.weights.clear();
             for (size_t i = 0; i + k <= v.size(); i += k) {
                 const float w = k == 4 && v[i + 3] != 0 ? v[i + 3] : 1;
                 s.coords.push_back(Vec3(v[i], v[i + 1], v[i + 2]) / w);
+                s.weights.push_back(w);
             }
         } else if (t == "Normal") {
             const auto v = n.floats("vector");
@@ -1225,7 +1500,17 @@ struct Builder {
             for (size_t i = 0; i + 3 <= v.size(); i += 3) {
                 s.normals.push_back({v[i], v[i + 1], v[i + 2]});
             }
+        } else if (t == "TextureCoordinatePlane") {
+            s.texGen = State::TexGen::PLANE;
+            s.directionS = n.vec3("directionS", Vec3(1, 0, 0));
+            s.directionT = n.vec3("directionT", Vec3(0, 1, 0));
+        } else if (t == "TextureCoordinateEnvironment") {
+            s.texGen = State::TexGen::ENVIRONMENT;
+        } else if (t == "TextureCoordinateDefault") {
+            s.texGen = State::TexGen::NONE;
+            s.uvs.clear();
         } else if (t == "TextureCoordinate2") {
+            s.texGen = State::TexGen::NONE;
             const auto v = n.floats("point");
             s.uvs.clear();
             for (size_t i = 0; i + 2 <= v.size(); i += 2) {
@@ -1272,7 +1557,7 @@ std::shared_ptr<Model> loadInventor(const std::string &path, std::string *error)
     root.local = axes::fromYUpMatrix();
     model->nodes.push_back(root);
     const size_t slash = path.find_last_of("/\\");
-    Builder b{*model, slash == std::string::npos ? "" : path.substr(0, slash + 1), {}, {}, 0};
+    Builder b{*model, slash == std::string::npos ? "" : path.substr(0, slash + 1), {}, {}, {}, 0};
     State state;
     for (const IvNodeP &n : roots) {
         b.traverse(state, *n, 0);
