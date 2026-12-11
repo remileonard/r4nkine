@@ -672,7 +672,7 @@ struct File {
             }
             View v;
             v.name = "View " + std::to_string(k + 1);
-            v.eye = {bef(e + 180), bef(e + 184), bef(e + 188)};
+            v.eye = Vec3(bef(e + 180), bef(e + 184), bef(e + 188)) * (float)metersPerUnit;
             v.heading = -bef(e + 32);
             v.pitch = std::clamp(-bef(e + 28), -89.0f, 89.0f);
             v.fov = bef(e + 100);
@@ -999,6 +999,11 @@ struct File {
             pos += len;
         }
         build();
+        // the units of the file (feet, inches, kilometers...) to meters, as the loader of Performer: an Esprit of 14 feet is 4.3 m
+        if (metersPerUnit != 1) {
+            const float k = (float)metersPerUnit;
+            model.nodes[root].local = scale({k, k, k}) * model.nodes[root].local;
+        }
         return root;
     }
 };
