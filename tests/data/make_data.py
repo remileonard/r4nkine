@@ -86,6 +86,17 @@ flt = frec(1, bytes(header)) + vpal + group + frec(10, b'') + frec(5, bytes(face
       frec(11, b'') + frec(11, b'')
 open('tri.flt', 'wb').write(flt)
 
+# the same face colored by the color table of 512 packed colors (2180 bytes, as the files of Macau): color 1 red,
+# the face color index 1 x 128 + 127
+pal = bytearray(2176)
+struct.pack_into('>BBBB', pal, 128 + 4, 255, 0, 0, 255)  # ABGR: red
+face512 = bytearray(face)
+struct.pack_into('>I', face512, 40, 0)          # flags: the color index
+struct.pack_into('>H', face512, 16, 255)        # color index (+20)
+flt512 = frec(1, bytes(header)) + frec(32, bytes(pal)) + vpal + group + frec(10, b'') + frec(5, bytes(face512)) + \
+         frec(10, b'') + vlist + frec(11, b'') + frec(11, b'')
+open('tri512.flt', 'wb').write(flt512)
+
 # PNG: 2x2 RGBA, rows from the top: red, green / blue, white (alpha 128 on
 # the white pixel)
 import zlib, base64, json

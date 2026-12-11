@@ -723,8 +723,9 @@ struct File {
                 break;
             case OP_COLOR_PALETTE:
                 palette.clear();
-                // 1024 packed colors from version 13, but some version 13 files keep the older palette (532 bytes)
-                if (version >= 13 && len >= 132 + 4 * 1024) {
+                // packed colors from version 13 (512 or 1024: 2180 or 4228 bytes), but some version 13 files keep the older
+                // palette of 16-bit colors (532 bytes)
+                if (version >= 13 && len >= 132 + 4 * 512) {
                     for (int k = 0; k < std::min((len - 132) / 4, 1024); k++) {
                         palette.push_back(packed(r + 132 + 4 * k));
                     }

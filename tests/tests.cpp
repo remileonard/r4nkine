@@ -289,6 +289,10 @@ static void testLegacyFormats(const std::string &dir) {
         std::fprintf(stderr, "%s\n", err.c_str());
     }
 
+    // a color table of 512 packed colors (the files of Macau): the face red
+    auto f512 = assets::loadModel(dir + "/tri512.flt", &err);
+    CHECK(f512 && f512->meshes.size() == 1 && (f512->meshes[0].vertices[0].color & 0xffffff) == 0x0000ff);
+
     auto f = assets::loadModel(dir + "/tri.flt", &err);
     CHECK(f != nullptr);
     if (f) {
