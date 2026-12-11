@@ -213,6 +213,27 @@ struct View {
     float fov = 0;     // degrees, 0: not given
 };
 
+// a transform that moves by itself (the engines of Open Inventor): the local matrix of its node at a time, in seconds.
+// ROTOR turns about axis0 from angle0, speed turns each second; PENDULUM swings from the rotation 0 to the rotation 1 and back,
+// SHUTTLE from translation0 to translation1 and back, speed times each second (smooth at the ends).
+struct Animator {
+    enum class Kind {
+        ROTOR,
+        PENDULUM,
+        SHUTTLE
+    };
+    Kind kind = Kind::ROTOR;
+    int node = -1;
+    Vec3 axis0{0, 0, 1};
+    float angle0 = 0; // radians
+    Vec3 axis1{0, 0, 1};
+    float angle1 = 0;
+    Vec3 translation0{0.0f};
+    Vec3 translation1{0.0f};
+    float speed = 1;
+};
+Mat4 animatorMatrix(const Animator &a, double seconds);
+
 struct Model {
     std::string source;
     std::vector<Node> nodes; // nodes[0] is the root
@@ -223,6 +244,7 @@ struct Model {
     uint32_t defaultState = 0xffffffffu;
     std::vector<Route> routes;
     std::vector<View> views;
+    std::vector<Animator> animators;
     Box bounds() const;
 };
 
@@ -264,6 +286,7 @@ std::shared_ptr<Model> loadGSet(const std::string &path, std::string *error);
 std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error);
 // the SuperViewer model files of SGI (.sv): materials, textures, models of polygons (concave ones too)
 std::shared_ptr<Model> loadSV(const std::string &path, std::string *error);
+std::shared_ptr<Model> loadInventor(const std::string &path, std::string *error);
 // glTF 2.0 (.gltf, .glb)
 std::shared_ptr<Model> loadGLTF(const std::string &path, std::string *error);
 // the other formats, read by Assimp when R4nkine is built with it (R4_WITH_ASSIMP); loadModel uses it for the extensions without a loader

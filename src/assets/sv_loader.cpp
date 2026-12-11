@@ -3,6 +3,7 @@
 // texture, "texture_env" and "backface", and its polygons: "poly3dn N [textured]" (x y z, the normal, then u v) or
 // "poly3d N [textured]" (x y z, then u v); "concave" before a polygon that is not convex. A line that starts with /* is a comment.
 // The polygons are cut into triangles by ears in their plane, so the concave ones are right too.
+#include "polygon.h"
 #include "r4/assets/model.h"
 
 #include <cmath>
@@ -15,16 +16,8 @@
 
 namespace r4::assets {
 
-namespace {
-
-struct SvVertex {
-    Vec3 p;
-    Vec3 n;
-    Vec2 uv;
-};
-
 // the triangles of a simple polygon (convex or not), by ears in the plane of its normal; indices in the polygon
-std::vector<int> earTriangles(const std::vector<SvVertex> &poly, Vec3 normal) {
+std::vector<int> earTriangles(const std::vector<Vec3> &poly, Vec3 normal) {
     const int n = (int)poly.size();
     std::vector<int> out;
     if (n < 3) {
@@ -35,7 +28,7 @@ std::vector<int> earTriangles(const std::vector<SvVertex> &poly, Vec3 normal) {
     const int drop = a.x >= a.y && a.x >= a.z ? 0 : a.y >= a.z ? 1 : 2;
     std::vector<Vec2> q(n);
     for (int i = 0; i < n; i++) {
-        const Vec3 &p = poly[i].p;
+        const Vec3 &p = poly[i];
         q[i] = drop == 0 ? Vec2(p.y, p.z) : drop == 1 ? Vec2(p.z, p.x) : Vec2(p.x, p.y);
     }
     float area = 0;
@@ -91,6 +84,14 @@ std::vector<int> earTriangles(const std::vector<SvVertex> &poly, Vec3 normal) {
     }
     return out;
 }
+
+namespace {
+
+struct SvVertex {
+    Vec3 p;
+    Vec3 n;
+    Vec2 uv;
+};
 
 } // namespace
 
@@ -303,7 +304,11 @@ std::shared_ptr<Model> loadSV(const std::string &path, std::string *error) {
                 v.uv = sv.uv;
                 mesh.vertices.push_back(v);
             }
-            for (int i : earTriangles(poly, face)) {
+            std::vector<Vec3> points;
+            for (const SvVertex &sv : poly) {
+                points.push_back(sv.p);
+            }
+            for (int i : earTriangles(points, face)) {
                 mesh.indices.push_back(base + (uint32_t)i);
             }
         }

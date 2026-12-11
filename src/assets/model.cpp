@@ -8,6 +8,8 @@
 #include <map>
 #include <utility>
 #include <vector>
+
+#include <glm/gtc/quaternion.hpp>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -74,6 +76,24 @@ void Mesh::computeNormals(float creaseDegrees) {
         }
     }
     vertices = std::move(out);
+}
+
+Mat4 animatorMatrix(const Animator &a, double seconds) {
+    const double turns = a.speed * seconds;
+    // 0 at the rotation (translation) 0, 1 at the other end, smooth at the ends
+    const float swing = (float)(0.5 - 0.5 * std::cos(2 * 3.14159265358979 * turns));
+    switch (a.kind) {
+    case Animator::Kind::ROTOR:
+        return rotate(a.angle0 + (float)(2 * 3.14159265358979 * (turns - std::floor(turns))), a.axis0);
+    case Animator::Kind::PENDULUM: {
+        const glm::quat q0 = glm::angleAxis(a.angle0, normalize(a.axis0));
+        const glm::quat q1 = glm::angleAxis(a.angle1, normalize(a.axis1));
+        return glm::mat4_cast(glm::slerp(q0, q1, swing));
+    }
+    case Animator::Kind::SHUTTLE:
+        return translate(a.translation0 + (a.translation1 - a.translation0) * swing);
+    }
+    return Mat4(1.0f);
 }
 
 Box Model::bounds() const {
@@ -229,7 +249,7 @@ static std::string extensionOf(const std::string &path) {
 }
 
 std::vector<std::string> modelExtensions() {
-    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "gltf", "glb"};
+    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "iv", "gltf", "glb"};
     std::vector<std::string> all = own;
     for (const std::string &e : assimpExtensions()) {
         if (std::find(own.begin(), own.end(), e) == own.end()) {
@@ -267,6 +287,9 @@ std::shared_ptr<Model> loadModel(const std::string &path, std::string *error) {
     }
     if (ext == "sv") {
         return loadSV(path, error);
+    }
+    if (ext == "iv") {
+        return loadInventor(path, error);
     }
     if (ext == "gltf" || ext == "glb") {
         std::string why;

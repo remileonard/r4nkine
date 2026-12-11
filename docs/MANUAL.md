@@ -698,6 +698,7 @@ R4nkine has loaders for these formats:
 | OpenFlight, versions 11, 12 and 14.2 | `.flt` | `loadFLT` |
 | Compressed OpenFlight of the SGI demos | `.cflt` | `loadFLT` |
 | SuperViewer of SGI | `.sv` | `loadSV` |
+| Open Inventor | `.iv` | `loadInventor` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
 
@@ -743,7 +744,17 @@ A switch of OpenFlight has masks: each mask shows a set of its children (a digit
 
 A group whose name starts with `templat` is not shown: it holds the drawings that the modeler put around the model (the 747 of Hong Kong has one).
 
-A SuperViewer file (`.sv`, the Flintstones car of the data of Performer) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, `material N`, `texture N` and `backface on` (the back faces shown: a polygon without it is seen from its front only); a `backface` before the first model applies to all the models, `transparent 1` makes the material half transparent, `trans_init x y z` moves the model apply to the polygons that follow: `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts every polygon into triangles by ears in its plane, so the concave polygons (`concave`) are right. The lights of the file are not read.
+A SuperViewer file (`.sv`, the Flintstones car of the data of Performer, the X-29) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, these commands apply to the polygons that follow them: `material N`, `texture N`, `backface on` (the back faces are shown; without it, a polygon is seen from its front only) and `transparent 1` (the material is half transparent). A `backface` command before the first model applies to all the models. `trans_init x y z` moves the model. The polygons are `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts each polygon into triangles by ears in its plane, so the concave polygons (`concave`) are correct. The loader does not read the lights, the viewer settings and `environment_map`.
+
+An Open Inventor file (`.iv`, ASCII, versions 1.0 and 2) is a tree of nodes. A node changes the state for the nodes after it, and a `Separator` keeps its changes inside. DEF and USE share a node. The loader reads these nodes:
+
+- The groups: `Separator`, `Group`, `TransformSeparator`, `Switch`, `LOD`, `LevelOfDetail` (its first child), `Array`, `MultipleCopy`, `File` (another file).
+- The transforms: `Transform`, `Translation`, `Rotation`, `RotationXYZ`, `Scale`, `MatrixTransform`, `Units`. Each transform starts a node of the model.
+- The engines `Rotor`, `Pendulum` and `Shuttle`: a node that moves, in `Model::animators`. `animatorMatrix(animator, seconds)` gives the matrix of its node. r4fly moves these nodes at each frame.
+- The properties: `Material`, `BaseColor`, `MaterialBinding`, `NormalBinding`, `LightModel` (`BASE_COLOR` is unlit), `ShapeHints` (the vertex order, `SOLID`, the crease angle), `Complexity`, `DrawStyle` (`INVISIBLE`), `Coordinate3`, `Coordinate4`, `Normal`, `TextureCoordinate2`, `Texture2` (a file, or an image in the file).
+- The shapes: `Cube`, `Sphere`, `Cylinder`, `Cone`, `IndexedFaceSet`, `FaceSet`, `TriangleStripSet`, `IndexedTriangleStripSet`, `QuadMesh`, `IndexedLineSet`, `LineSet`, `PointSet`.
+
+The loader skips the lights, the cameras and the text. It does not read the binary files: `ivcat -a` changes them to ASCII.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 

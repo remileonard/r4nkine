@@ -682,6 +682,11 @@ int main(int argc, char **argv) {
             std::printf("r4fly: %s: %d materials of the sky: unlit, no shadows\n", f.c_str(), skies);
         }
         scene::NodePtr node = renderer.upload(*model, &nodes);
+        for (const assets::Animator &an : model->animators) {
+            if (an.node >= 0 && an.node < (int)nodes.size() && nodes[an.node]) {
+                app.animated.push_back({nodes[an.node], an});
+            }
+        }
         if (ad != aircraft.end()) {
             addAircraftStores(renderer, node, ad->second);
         }
@@ -1032,6 +1037,10 @@ int main(int argc, char **argv) {
             app.viewInput.update(app.viewer, dt);
             // the tours and the traffic
             updateTours(app, dt);
+            app.animationTime += dt;
+            for (const auto &[node, an] : app.animated) {
+                node->setMatrix(assets::animatorMatrix(an, app.animationTime));
+            }
             for (const std::vector<Tour> *list : {&app.tours, &app.traffic}) {
                 for (const Tour &t : *list) {
                     t.line->setMask(app.showPaths ? ~0u : 0u);
@@ -1193,6 +1202,7 @@ int main(int argc, char **argv) {
     app.boundsMarker.reset();
     app.tours.clear();
     app.traffic.clear();
+    app.animated.clear();
     app.files.clear();
     app.models.reset();
     app.top.reset();

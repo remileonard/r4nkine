@@ -228,7 +228,7 @@ static void testLegacyFormats(const std::string &dir) {
     std::string err;
     auto ext = assets::modelExtensions();
     // the 12 formats of R4nkine first, then those of Assimp when it is there
-    CHECK(ext.size() >= 13 && ext[0] == "obj" && ext[9] == "cflt" && ext[10] == "sv" && ext[12] == "glb");
+    CHECK(ext.size() >= 14 && ext[0] == "obj" && ext[9] == "cflt" && ext[10] == "sv" && ext[11] == "iv" && ext[13] == "glb");
 
     auto d = assets::loadModel(dir + "/plane.d", &err);
     CHECK(d != nullptr);
@@ -697,6 +697,40 @@ static void testSuperViewer() {
     fs::remove(file);
 }
 
+// Open Inventor: a concave face set used twice (DEF, USE), a material, a Rotor that turns what comes after it
+static void testInventor() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests.iv";
+    {
+        std::ofstream out(file);
+        out << "#Inventor V2.0 ascii\n\nSeparator {\n  Material { diffuseColor 1 0 0 }\n  DEF piece Separator {\n"
+               "    Coordinate3 { point [ 0 0 0, 2 0 0, 2 1 0, 1 1 0, 1 2 0, 0 2 0 ] }\n"
+               "    IndexedFaceSet { coordIndex [ 0, 1, 2, 3, 4, 5, -1 ] }\n  }\n"
+               "  Translation { translation 5 0 0 }\n  Rotor { rotation 0 1 0 0 speed 0.25 }\n  USE piece\n  Cube { }\n}\n";
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 3 && m->animators.size() == 1);
+    if (m && m->meshes.size() == 3 && m->animators.size() == 1) {
+        for (int k = 0; k < 2; k++) {
+            const assets::Mesh &mesh = m->meshes[k];
+            float area = 0;
+            for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+                const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+                area += 0.5f * length(cross(mesh.vertices[mesh.indices[t + 1]].position - a, mesh.vertices[mesh.indices[t + 2]].position - a));
+            }
+            CHECK(mesh.indices.size() == 12 && near(area, 3));
+        }
+        CHECK(m->meshes[2].indices.size() == 36 && near(m->materials[m->meshes[2].material].diffuse.x, 1));
+        const assets::Animator &a = m->animators[0];
+        CHECK(a.kind == assets::Animator::Kind::ROTOR && a.node >= 0 && !m->nodes[a.node].meshes.empty() && m->nodes[a.node].meshes.back() == 2);
+        // a quarter turn about Y after 1 second
+        const Vec3 x = transformPoint(assets::animatorMatrix(a, 1), Vec3(1, 0, 0));
+        CHECK(near(x.x, 0) && near(x.z, -1));
+    }
+    fs::remove(file);
+}
+
 // a switch with masks (OpenFlight): the value is a mask, the bit i shows the child i
 static void testSwitchMasks() {
     scene::Switch sw;
@@ -1084,6 +1118,7 @@ int main(int argc, char **argv) {
     testSwitchMasks();
     testMarkSky();
     testSuperViewer();
+    testInventor();
     testViewer();
     testCameraPath();
     testPfi();

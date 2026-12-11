@@ -182,6 +182,9 @@ struct App {
     std::shared_ptr<scene::Group> top;    // the models and the overlay
     std::shared_ptr<scene::Group> models; // what is shown
     std::vector<LoadedFile> files;
+    // the transforms that move by themselves (Rotor, Pendulum, Shuttle of Inventor), and their clock in seconds
+    std::vector<std::pair<scene::NodePtr, assets::Animator>> animated;
+    double animationTime = 0;
     // the files that could not be read, with the reason, shown in the panel
     std::vector<std::string> errors;
 
