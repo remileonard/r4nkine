@@ -212,7 +212,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
             g.toggle("Show the Paths", app.showPaths);
         }
         if (!app.traffic.empty()) {
-            g.toggle(fmt("Traffic (%zu Models)", app.traffic.size()).c_str(), app.moveTraffic);
+            g.toggle(fmt("Traffic (%.0f Models)", (double)app.traffic.size()).c_str(), app.moveTraffic);
             // the eye tied to a model of the traffic, with a tether view
             std::vector<std::string> names{"Free"};
             for (const Tour &t : app.traffic) {
