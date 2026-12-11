@@ -99,6 +99,25 @@ struct PerflyConfig {
     std::vector<TetherView> tethers;
 };
 bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string *error);
+
+// an aircraft file of the SGI flight demos (.ad): its model (MODELFILE), the places of its moving parts, modeled about their
+// joint (SWING the wings, PITCHROLL the elevators, WHEEL the gear: a DOF node and its joint) and its stores (HARDPOINT: a place
+// and a model); the frame of the model: X forward, Y right, Z down, in the units of the model
+struct AircraftConfig {
+    std::string dir; // of the file, with its slash
+    std::string model;
+    struct Part {
+        std::string node;
+        Vec3 joint{0.0f};
+    };
+    std::vector<Part> parts;
+    struct Store {
+        Vec3 position{0.0f};
+        std::string model;
+    };
+    std::vector<Store> stores;
+};
+bool loadAircraftConfig(const std::string &path, AircraftConfig &config, std::string *error);
 // heading (about Z), pitch (about X), roll (about Y), degrees, as Performer
 Mat4 hprMatrix(Vec3 hpr);
 

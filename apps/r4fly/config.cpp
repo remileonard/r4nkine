@@ -1,5 +1,5 @@
 // config.cpp - the config files of perfly (.perfly): its command line, the places of the Reposition menu, the vehicles on their
-// paths and the tether views.
+// paths and the tether views; the aircraft files of the SGI flight demos (.ad).
 #include "app.h"
 
 #include <cstdio>
@@ -69,13 +69,7 @@ std::vector<float> numbersFrom(const std::vector<std::string> &w, size_t first) 
     return v;
 }
 
-} // namespace
-
-Mat4 hprMatrix(Vec3 hpr) {
-    return rotate(radians(hpr.x), axes::kUp) * rotate(radians(hpr.y), axes::kRight) * rotate(radians(hpr.z), axes::kForward);
-}
-
-bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string *error) {
+bool readText(const std::string &path, std::string &text, std::string *error) {
     FILE *f = std::fopen(path.c_str(), "rb");
     if (!f) {
         if (error) {
@@ -83,15 +77,32 @@ bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string
         }
         return false;
     }
-    std::string text;
     char buffer[4096];
     size_t n;
     while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) {
         text.append(buffer, n);
     }
     std::fclose(f);
+    return true;
+}
+
+std::string folderOf(const std::string &path) {
     const size_t slash = path.find_last_of("/\\");
-    config.dir = slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+    return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+}
+
+} // namespace
+
+Mat4 hprMatrix(Vec3 hpr) {
+    return rotate(radians(hpr.x), axes::kUp) * rotate(radians(hpr.y), axes::kRight) * rotate(radians(hpr.z), axes::kForward);
+}
+
+bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string *error) {
+    std::string text;
+    if (!readText(path, text, error)) {
+        return false;
+    }
+    config.dir = folderOf(path);
     // a path of the file: from the folder of the config
     auto local = [&](const std::string &p) {
         if (p.empty() || p[0] == '/' || p[0] == '\\' || (p.size() > 1 && p[1] == ':')) {
@@ -165,6 +176,35 @@ bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string
     if (config.models.empty()) {
         if (error) {
             *error = path + ": no model on its cmdline";
+        }
+        return false;
+    }
+    return true;
+}
+
+bool loadAircraftConfig(const std::string &path, AircraftConfig &config, std::string *error) {
+    std::string text;
+    if (!readText(path, text, error)) {
+        return false;
+    }
+    config.dir = folderOf(path);
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        const std::vector<std::string> w = words(line);
+        if (w.size() >= 2 && w[0] == "MODELFILE") {
+            config.model = w[1];
+        } else if (w.size() >= 5 && (w[0] == "SWING" || w[0] == "PITCHROLL" || w[0] == "WHEEL")) {
+            // the joint, then the limits and angles of the part (not used: the part at rest)
+            config.parts.push_back({w[1], vec3(numbersFrom(w, 2), 0)});
+        } else if (w.size() >= 6 && w[0] == "HARDPOINT") {
+            // the place, the kind of store (LRMISSILE...), its model
+            config.stores.push_back({vec3(numbersFrom({w[1], w[2], w[3]}, 0), 0), w[5]});
+        }
+    }
+    if (config.model.empty()) {
+        if (error) {
+            *error = path + ": no MODELFILE";
         }
         return false;
     }

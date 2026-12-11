@@ -16,6 +16,7 @@
 //     -F dir:dir...    the folders where the textures and references are searched
 //     -vr              the views in a headset, with OpenXR (Windows)
 //     file.path        a path of the eye of perfly over the file before it (speed, line, fillet, close): t flies the tour
+//     file.ad          an aircraft of the SGI flight demos: its model with its moving parts in place, Z up, and its stores
 // The routes of an OpenFlight file of the SGI demos (*PF comments) are tours (HOST_RT) or traffic (a model on its route); its saved
 // views (the eyepoints) are in the Camera panel.
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
@@ -241,6 +242,49 @@ bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::No
 constexpr uint32_t GROUND_ISECT = assets::ISECT_SOLID;
 
 // the shadow flat on the ground under the model, turned to its heading; hidden when nothing is under it
+// an aircraft of the SGI flight demos: its moving parts at their joints, the model turned from Z down to Z up
+void placeAircraftParts(assets::Model &model, const AircraftConfig &ad) {
+    for (const AircraftConfig::Part &part : ad.parts) {
+        bool found = false;
+        for (assets::Node &n : model.nodes) {
+            if (n.name == part.node) {
+                n.local = translate(part.joint) * n.local;
+                found = true;
+            }
+        }
+        if (!found) {
+            std::fprintf(stderr, "r4fly: %s: no node %s\n", ad.model.c_str(), part.node.c_str());
+        }
+    }
+    if (!model.nodes.empty()) {
+        model.nodes[0].local = rotate(radians(180.0f), Vec3{1, 0, 0}) * model.nodes[0].local;
+    }
+}
+
+// its stores: a model at each hardpoint, in the frame of the model (under its root node)
+void addAircraftStores(render::Renderer &renderer, const scene::NodePtr &node, const AircraftConfig &ad) {
+    std::map<std::string, std::shared_ptr<assets::Model>> models;
+    for (const AircraftConfig::Store &store : ad.stores) {
+        auto it = models.find(store.model);
+        if (it == models.end()) {
+            const std::string path = assets::findAsset(ad.dir, store.model);
+            std::string error;
+            std::shared_ptr<assets::Model> m = path.empty() ? nullptr : assets::loadModel(path, &error);
+            if (!m) {
+                std::fprintf(stderr, "r4fly: %s: the store %s %s\n", ad.model.c_str(), store.model.c_str(), path.empty() ? "not found" : error.c_str());
+            }
+            it = models.emplace(store.model, m).first;
+        }
+        if (it->second) {
+            auto place = scene::make<scene::Group>();
+            place->setName(store.model);
+            place->setMatrix(translate(store.position));
+            place->addChild(renderer.upload(*it->second));
+            node->addChild(place);
+        }
+    }
+}
+
 void placeShadow(App &app, Tour &t) {
     if (!t.shadow) {
         return;
@@ -458,8 +502,9 @@ int main(int argc, char **argv) {
     bool vr = false;
     std::string soundFile;
     bool hrtf = false;
-    std::unique_ptr<PerflyConfig> perfly; // a .perfly on the command line
-    std::string perflyModel;              // its first model, where its positions are
+    std::unique_ptr<PerflyConfig> perfly;           // a .perfly on the command line
+    std::string perflyModel;                        // its first model, where its positions are
+    std::map<std::string, AircraftConfig> aircraft; // the .ad files, by the path of their model
     std::vector<std::string> files;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -535,6 +580,20 @@ int main(int argc, char **argv) {
             for (const std::string &m : perfly->models) {
                 files.push_back(assets::findAsset(perfly->dir, m));
             }
+        } else if (a.size() > 3 && a.compare(a.size() - 3, 3, ".ad") == 0) {
+            AircraftConfig ad;
+            std::string adError;
+            if (!loadAircraftConfig(a, ad, &adError)) {
+                std::fprintf(stderr, "r4fly: %s\n", adError.c_str());
+                return 1;
+            }
+            std::string model = assets::findAsset(ad.dir, ad.model);
+            if (model.empty()) {
+                std::fprintf(stderr, "r4fly: %s: %s not found\n", a.c_str(), ad.model.c_str());
+                return 1;
+            }
+            aircraft[model] = ad;
+            files.push_back(model);
         } else {
             files.push_back(a);
         }
@@ -614,11 +673,18 @@ int main(int argc, char **argv) {
             app.errors.push_back(f.substr(f.find_last_of("/\\") + 1) + ": " + error);
             continue;
         }
+        const auto ad = aircraft.find(f);
+        if (ad != aircraft.end()) {
+            placeAircraftParts(*model, ad->second);
+        }
         std::vector<scene::NodePtr> nodes;
         if (int skies = assets::markSky(*model)) {
             std::printf("r4fly: %s: %d materials of the sky: unlit, no shadows\n", f.c_str(), skies);
         }
         scene::NodePtr node = renderer.upload(*model, &nodes);
+        if (ad != aircraft.end()) {
+            addAircraftStores(renderer, node, ad->second);
+        }
         if (state >= 0) {
             node->setStateFilter((uint32_t)state);
         }

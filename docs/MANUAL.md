@@ -1498,6 +1498,7 @@ These options are available:
 | `-tetherview NAME` | Uses the tether view NAME (`-tetherview "From Above"`) |
 | `file.path` | A path of the eye of perfly over the file before it on the command line (`r4fly town.pfb tour.path`). The key `t` or the panel **Camera** flies the tour. |
 | `file.perfly` | A config file of perfly (`r4fly data/town.perfly`): a scene and its demo. Refer to the section below. |
+| `file.ad` | An aircraft file of the SGI flight demos (`r4fly f14.ad`): its model with its moving parts in place. Refer to the section below. |
 
 A config file of perfly (`.perfly`) has one command on each line; `#` starts a comment, and a name with spaces is in quotes. r4fly reads these commands:
 
@@ -1512,6 +1513,18 @@ A config file of perfly (`.perfly`) has one command on each line; `#` starts a c
 | `tetherview "Name" [x y z [h p r]]` | A view tied to a vehicle: the eye at x y z in the frame of the vehicle (Y forward, Z up), turned by h p r from the way it goes |
 
 The other options of `cmdline` (`-E`, `-l`, `-g`, `-N`, `-L`...) are read and not used. In the panel **Camera**, the menu **Tether** ties the eye to a vehicle, and the menu **Tether View** selects a tether view. Without tether views, the eye is behind the vehicle. A path with a speed below 0 (`speed -5 1000`) goes backward, the vehicle turned to the way it goes.
+
+An aircraft file of the SGI flight demos (`.ad`) has one command on each line. Its positions are in the units of the model, in the frame of the model: X forward, Y right, Z down. r4fly reads these commands:
+
+| Command | Effect in r4fly |
+| --- | --- |
+| `MODELFILE f14/f14.flt` | The model, from the folder of the file or on the search paths |
+| `SWING node x y z ...` | A wing: the DOF node `node` is modeled about its joint; r4fly moves it to x y z |
+| `PITCHROLL node x y z ...` | An elevator: the same |
+| `WHEEL node x y z ...` | A leg of the gear: the same |
+| `HARDPOINT x y z KIND model` | A store (`LRMISSILE missiles/phoenix.flt`): the model at x y z under the aircraft |
+
+r4fly turns the model from Z down to Z up. The parts stay at rest: r4fly does not use the numbers after the joint (the limits of the parts). The other commands (`DATA`, `WINGTIP`, `ENGINE`) are read and not used. If a store model is not found, r4fly prints a message and shows the aircraft without it.
 
 ### 15.4 Panels
 
