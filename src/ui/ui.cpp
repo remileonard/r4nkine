@@ -184,6 +184,10 @@ struct Context::Impl {
     Rect menuRect;
     std::vector<std::string> menuItems;
     int menuSelected = -1;
+    // the height of an item, and the scroll of a list higher than the window, with its bar dragged
+    float menuItemH = 18;
+    float menuScroll = 0;
+    bool menuDrag = false;
     int menuChoice = -1; // chosen this frame, given at the next call
     uint32_t menuChoiceId = 0;
 
@@ -324,20 +328,25 @@ struct Context::Impl {
             hot = id;
         }
         if (enabled && over && pressed && active == 0 && !items.empty()) {
-            // smaller items when the list is higher than the window
-            float ih = std::min(std::max(18.0f, r.h * 0.9f), (float)height / (float)items.size());
-            float h = ih * items.size();
+            // under the box, else over it, else as high as the window: a list higher than the window scrolls
+            const float ih = std::max(18.0f, r.h * 0.9f);
+            const float full = ih * items.size();
+            const float h = std::min(full, (float)height);
             float y = r.y + r.h;
             if (y + h > height) {
-                y = std::max(0.0f, r.y - h);
+                y = r.y - h;
             }
-            if (y + h > height) {
-                y = 0;
+            if (y < 0) {
+                y = std::max(0.0f, (float)height - h);
             }
             menuId = id;
             menuRect = {r.x, y, std::max(r.w, 120.0f), h};
             menuItems = items;
             menuSelected = selected;
+            menuItemH = ih;
+            // the item selected in the middle of the list
+            menuScroll = std::max(0.0f, std::min(full - h, selected * ih - (h - ih) * 0.5f));
+            menuDrag = false;
             pressed = false;
         }
         return changed;
@@ -745,8 +754,29 @@ void Context::beginFrame(int width, int height, const Input &input, float pixelS
 
     if (s.menuId) {
         bool inList = s.menuRect.contains(input.mouseX, input.mouseY);
-        if (s.released && inList) {
-            int item = (int)((input.mouseY - s.menuRect.y) / (s.menuRect.h / std::max<size_t>(1, s.menuItems.size())));
+        // a list higher than the window: the wheel and the bar on its right scroll it
+        const float full = s.menuItemH * s.menuItems.size();
+        const float maxScroll = std::max(0.0f, full - s.menuRect.h);
+        const Rect track{s.menuRect.x + s.menuRect.w - kBarW, s.menuRect.y, kBarW, s.menuRect.h};
+        const bool inBar = maxScroll > 0 && track.contains(input.mouseX, input.mouseY);
+        if (inList && input.wheel != 0) {
+            s.menuScroll -= input.wheel * s.menuItemH * 3;
+        }
+        if (s.pressed && inBar) {
+            s.menuDrag = true;
+            s.pressed = false;
+        }
+        if (s.menuDrag && input.left) {
+            const float thumbH = std::max(16.0f, s.menuRect.h * s.menuRect.h / full);
+            s.menuScroll = (input.mouseY - s.menuRect.y - thumbH * 0.5f) / std::max(1.0f, s.menuRect.h - thumbH) * maxScroll;
+        }
+        s.menuScroll = std::max(0.0f, std::min(maxScroll, s.menuScroll));
+        if (s.menuDrag && !input.left) {
+            // the end of a drag of the bar chooses nothing
+            s.menuDrag = false;
+            s.released = false;
+        } else if (s.released && inList && !inBar) {
+            int item = (int)((input.mouseY - s.menuRect.y + s.menuScroll) / s.menuItemH);
             s.menuChoice = std::max(0, std::min(item, (int)s.menuItems.size() - 1));
             s.menuChoiceId = s.menuId;
             s.menuId = 0;
@@ -783,17 +813,33 @@ void Context::endFrame() {
     if (!s.menuId) {
         return;
     }
-    s.setClip(false, {});
-    float ih = s.menuRect.h / std::max<size_t>(1, s.menuItems.size());
+    const float ih = s.menuItemH;
+    const float full = ih * s.menuItems.size();
+    const float maxScroll = std::max(0.0f, full - s.menuRect.h);
+    const float barW = maxScroll > 0 ? kBarW : 0;
+    // the items that show, under the scroll, clipped to the list
+    s.setClip(true, s.menuRect);
+    const bool overList = s.menuRect.contains(s.in.mouseX, s.in.mouseY) && s.in.mouseX < s.menuRect.x + s.menuRect.w - barW;
     for (size_t i = 0; i < s.menuItems.size(); i++) {
-        Rect r{s.menuRect.x, s.menuRect.y + i * ih, s.menuRect.w, ih};
-        bool over = r.contains(s.in.mouseX, s.in.mouseY);
+        Rect r{s.menuRect.x, s.menuRect.y + i * ih - s.menuScroll, s.menuRect.w - barW, ih};
+        if (r.y + r.h < s.menuRect.y || r.y > s.menuRect.y + s.menuRect.h) {
+            continue;
+        }
+        bool over = overList && !s.menuDrag && r.contains(s.in.mouseX, s.in.mouseY);
         s.box(r, over ? kBlue : kMenuFace, false);
         if ((int)i == s.menuSelected) {
             s.light(r.x + 8, r.y + ih * 0.5f, 3, true, true);
         }
         s.textIn(r, 16, s.menuItems[i].c_str(), over ? kWhite : kText);
     }
+    if (maxScroll > 0) {
+        const Rect track{s.menuRect.x + s.menuRect.w - kBarW, s.menuRect.y, kBarW, s.menuRect.h};
+        const float thumbH = std::max(16.0f, s.menuRect.h * s.menuRect.h / full);
+        const float thumbY = s.menuRect.y + s.menuScroll / maxScroll * (s.menuRect.h - thumbH);
+        s.box(track, kTrack, true);
+        s.box({track.x + 1, thumbY, kBarW - 2, thumbH}, s.menuDrag || track.contains(s.in.mouseX, s.in.mouseY) ? kFaceHot : kFace, false);
+    }
+    s.setClip(false, {});
 }
 
 void Context::render() {
