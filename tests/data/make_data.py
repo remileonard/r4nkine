@@ -97,6 +97,37 @@ flt512 = frec(1, bytes(header)) + frec(32, bytes(pal)) + vpal + group + frec(10,
          frec(10, b'') + vlist + frec(11, b'') + frec(11, b'')
 open('tri512.flt', 'wb').write(flt512)
 
+# the zones of the SGI demos: a cube from (0, 0, 0) to (1, 2, 3), an object with the comment *PF ZONE_ABOX SWITCH_ON in the group
+# z1, the same cube with ZONE_GBOX SWITCH_OFF in the group z2, and the triangle of tri.flt in the group g1
+cube = [(x, y, z) for x in (0, 1) for y in (0, 2) for z in (0, 3)]
+zvp = []
+for p in cube:
+    v = bytearray(52)
+    struct.pack_into('>hh', v, 0, 0, 0x2000)
+    struct.pack_into('>ddd', v, 4, *p)
+    struct.pack_into('>fff', v, 28, 0, 0, 1)
+    zvp.append(frec(69, bytes(v)))
+zoff = []
+o = 8
+for r in zvp:
+    zoff.append(o)
+    o += len(r)
+zvpal = frec(67, be('i', 8 + sum(len(r) for r in zvp))) + b''.join(zvp)
+# the faces of the cube by the indices of its corners (x * 4 + y * 2 + z)
+sides = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+def zone_object(name, comment):
+    out = frec(4, name.ljust(8, b'\0') + bytes(24)) + frec(31, comment) + frec(10, b'')
+    for f in sides:
+        out += frec(5, bytes(face)) + frec(10, b'') + frec(72, b''.join(be('i', zoff[i]) for i in f)) + frec(11, b'')
+    return out + frec(11, b'')
+zflt = frec(1, bytes(header)) + zvpal + \
+    frec(2, b'z1\0\0\0\0\0\0' + bytes(36)) + frec(10, b'') + zone_object(b'box1', b'*PF\nZONE_ABOX\nSWITCH_ON\n\0') + frec(11, b'') + \
+    frec(2, b'z2\0\0\0\0\0\0' + bytes(36)) + frec(10, b'') + zone_object(b'box2', b'*PF\nZONE_GBOX\nSWITCH_OFF\n\0') + frec(11, b'') + \
+    frec(2, b'g1\0\0\0\0\0\0' + bytes(36)) + frec(10, b'') + frec(4, b'tri'.ljust(8, b'\0') + bytes(24)) + frec(10, b'') + \
+    frec(5, bytes(face)) + frec(10, b'') + frec(72, b''.join(be('i', zoff[i]) for i in (0, 4, 6))) + frec(11, b'') + frec(11, b'') + \
+    frec(11, b'')
+open('zones.flt', 'wb').write(zflt)
+
 # PNG: 2x2 RGBA, rows from the top: red, green / blue, white (alpha 128 on
 # the white pixel)
 import zlib, base64, json

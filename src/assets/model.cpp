@@ -96,6 +96,15 @@ Mat4 animatorMatrix(const Animator &a, double seconds) {
     return Mat4(1.0f);
 }
 
+bool Zone::contains(Vec3 p) const {
+    for (const Vec4 &pl : planes) {
+        if (dot(Vec3(pl), p) + pl.w > 0) {
+            return false;
+        }
+    }
+    return !planes.empty();
+}
+
 Box Model::bounds() const {
     Box box;
     if (nodes.empty()) {

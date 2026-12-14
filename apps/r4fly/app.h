@@ -184,6 +184,15 @@ struct App {
     std::vector<LoadedFile> files;
     // the transforms that move by themselves (Rotor, Pendulum, Shuttle of Inventor), and their clock in seconds
     std::vector<std::pair<scene::NodePtr, assets::Animator>> animated;
+    // the zones of the SGI demos (assets::Zone): a group drawn or not, hit or not, as the eye is in a volume or not
+    struct ZoneState {
+        scene::NodePtr group;
+        assets::Zone zone;
+        Mat4 fromWorld{1.0f}; // from the world to the space of the group
+        uint32_t mask = ~0u;  // of the group, when it is shown
+        uint32_t isectMask = ~0u;
+    };
+    std::vector<ZoneState> zones;
     double animationTime = 0;
     // the files that could not be read, with the reason, shown in the panel
     std::vector<std::string> errors;

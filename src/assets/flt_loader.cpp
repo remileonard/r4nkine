@@ -225,6 +225,13 @@ struct File {
     bool topFile = false;
     std::map<int, int> parentOf; // node -> its parent in this file
     std::map<int, int> routeOf;  // node -> the route it is in (index in model.routes)
+    // the objects of the zones (*PF ZONE_ABOX, ZONE_GBOX): their faces make the volume of the zone, not a mesh
+    struct ZoneObject {
+        bool general = false; // GBOX: the planes of the faces; ABOX: a box along the axes of the group
+        bool switchOn = true;
+        std::vector<std::vector<Vec3>> faces; // in the space of the object
+    };
+    std::map<int, ZoneObject> zoneOf;
     std::string speedUnits = "MPH";
     std::vector<Vec4> palette;
     bool oldPalette = false;
@@ -609,6 +616,12 @@ struct File {
         if (w.count("NO_COLL")) {
             model.nodes[n].isectMask &= ~ISECT_SOLID;
         }
+        if (w.count("ZONE_ABOX") || w.count("ZONE_GBOX")) {
+            ZoneObject &z = zoneOf[n];
+            z.general = w.count("ZONE_GBOX") > 0;
+            z.switchOn = w.count("SWITCH_OFF") == 0;
+            model.nodes[n].isectMask = 0;
+        }
         if (w.count("ROUTE")) {
             Route r;
             r.name = model.nodes[n].name;
@@ -624,6 +637,61 @@ struct File {
         if (r != routeOf.end() && (w.count("HOST_RT") || w.count("HOST_START"))) {
             model.routes[r->second].host = true;
             model.routes[r->second].start = model.routes[r->second].start || w.count("HOST_START") > 0;
+        }
+    }
+
+    // the zones: the volume of each zone object in the space of its group (its parent). An ABOX turned by the matrix of its object
+    // becomes a GBOX, as the loader of Intersim does.
+    void makeZones() {
+        for (const auto &[object, zo] : zoneOf) {
+            auto p = parentOf.find(object);
+            if (p == parentOf.end() || zo.faces.empty()) {
+                continue;
+            }
+            const Mat4 &m = model.nodes[object].local;
+            const bool turned = std::fabs(m[0][1]) + std::fabs(m[0][2]) + std::fabs(m[1][0]) + std::fabs(m[1][2]) + std::fabs(m[2][0]) + std::fabs(m[2][1]) > 1e-6f;
+            Zone z;
+            z.node = p->second;
+            z.switchOn = zo.switchOn;
+            Vec3 lo(1e30f), hi(-1e30f), sum(0.0f);
+            int count = 0;
+            std::vector<std::vector<Vec3>> faces;
+            for (const auto &f : zo.faces) {
+                faces.emplace_back();
+                for (const Vec3 &v : f) {
+                    const Vec3 q = transformPoint(m, v);
+                    faces.back().push_back(q);
+                    lo = min(lo, q);
+                    hi = max(hi, q);
+                    sum += q;
+                    count++;
+                }
+            }
+            if (!zo.general && !turned) {
+                z.planes = {{1, 0, 0, -hi.x}, {-1, 0, 0, lo.x}, {0, 1, 0, -hi.y}, {0, -1, 0, lo.y}, {0, 0, 1, -hi.z}, {0, 0, -1, lo.z}};
+            } else {
+                // the plane of each face, turned out of the volume (its center inside)
+                const Vec3 center = sum / (float)std::max(count, 1);
+                for (const auto &f : faces) {
+                    Vec3 n(0.0f);
+                    for (size_t i = 0; i < f.size(); i++) {
+                        const Vec3 &u = f[i];
+                        const Vec3 &w = f[(i + 1) % f.size()];
+                        n += Vec3((u.y - w.y) * (u.z + w.z), (u.z - w.z) * (u.x + w.x), (u.x - w.x) * (u.y + w.y));
+                    }
+                    if (f.size() < 3 || length(n) < 1e-12f) {
+                        continue;
+                    }
+                    n = normalize(n);
+                    float d = -dot(n, f[0]);
+                    if (dot(n, center) + d > 0) {
+                        n = -n;
+                        d = -d;
+                    }
+                    z.planes.push_back(Vec4(n, d));
+                }
+            }
+            model.zones.push_back(z);
         }
     }
 
@@ -955,7 +1023,14 @@ struct File {
                             owner = stack[d].container;
                         }
                         Face &fc = stack.back().face;
-                        if (owner >= 0 && fc.v.size() == 1 && routeOf.count(owner)) {
+                        auto zone = owner >= 0 ? zoneOf.find(owner) : zoneOf.end();
+                        if (zone != zoneOf.end()) {
+                            std::vector<Vec3> poly;
+                            for (const FVertex &v : fc.v) {
+                                poly.push_back(Vec3((float)v.xyz[0], (float)v.xyz[1], (float)v.xyz[2]));
+                            }
+                            zone->second.faces.push_back(poly);
+                        } else if (owner >= 0 && fc.v.size() == 1 && routeOf.count(owner)) {
                             routePoint(owner, fc);
                         } else if (owner >= 0) {
                             addFace(owner, fc);
@@ -1003,6 +1078,7 @@ struct File {
             pos += len;
         }
         build();
+        makeZones();
         // the units of the file (feet, inches, kilometers...) to meters, as the loader of Performer: an Esprit of 14 feet is 4.3 m
         if (metersPerUnit != 1) {
             const float k = (float)metersPerUnit;
@@ -1094,6 +1170,12 @@ std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error) {
         if (r.points.size() > 2 && length(r.points.front().position - r.points.back().position) < 1e-3f * (1 + length(r.points.front().position))) {
             r.points.pop_back();
             r.closed = true;
+        }
+    }
+    for (Zone &z : model->zones) {
+        z.toModel = Mat4(1.0f);
+        for (int n = z.node; n >= 0; n = parent[n]) {
+            z.toModel = model->nodes[n].local * z.toModel;
         }
     }
     if (model->meshes.empty()) {

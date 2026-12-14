@@ -285,6 +285,17 @@ void addAircraftStores(render::Renderer &renderer, const scene::NodePtr &node, c
     }
 }
 
+// the zones of the SGI demos, as cperfly before its culling: a group of SWITCH_ON is drawn only while the eye is in its volume, a
+// group of SWITCH_OFF only while it is out; a group not drawn is not hit by the queries either
+void updateZones(App &app, Vec3 eye) {
+    for (App::ZoneState &z : app.zones) {
+        const bool in = z.zone.contains(transformPoint(z.fromWorld, eye));
+        const bool shown = in == z.zone.switchOn;
+        z.group->setMask(shown ? z.mask : 0u);
+        z.group->setIsectMask(shown ? z.isectMask : 0u);
+    }
+}
+
 void placeShadow(App &app, Tour &t) {
     if (!t.shadow) {
         return;
@@ -724,6 +735,20 @@ int main(int argc, char **argv) {
         place->addChild(node);
         app.models->addChild(place);
         lf.place = place;
+        for (const assets::Zone &z : model->zones) {
+            if (z.node >= 0 && z.node < (int)nodes.size() && nodes[z.node]) {
+                App::ZoneState zs;
+                zs.group = nodes[z.node];
+                zs.zone = z;
+                zs.fromWorld = glm::inverse(place->matrix() * z.toModel);
+                zs.mask = zs.group->mask();
+                zs.isectMask = zs.group->isectMask();
+                app.zones.push_back(zs);
+            }
+        }
+        if (!model->zones.empty()) {
+            std::printf("r4fly: %s: %zu zones (*PF ZONE_ABOX, ZONE_GBOX)\n", f.c_str(), model->zones.size());
+        }
         // the routes of the SGI demos: the tours of the eye (HOST_RT), the traffic (a model on a route of its own)
         for (const assets::Route &r : model->routes) {
             if (r.points.size() < 2 || (!r.host && r.vehicle < 0)) {
@@ -1047,6 +1072,7 @@ int main(int argc, char **argv) {
                 }
             }
             app.viewer.apply(app.camera, h > 0 ? (float)vw / h : 1);
+            updateZones(app, app.camera.position);
             // a click selects the node under the pointer, in the empty space deselects
             float cx;
             float cy;
@@ -1203,6 +1229,7 @@ int main(int argc, char **argv) {
     app.tours.clear();
     app.traffic.clear();
     app.animated.clear();
+    app.zones.clear();
     app.files.clear();
     app.models.reset();
     app.top.reset();

@@ -204,6 +204,18 @@ struct Route {
     float smoothTime = 0; // seconds: the eye follows the turns of the route with this delay (SMOOTH_TIME=)
     std::vector<RoutePoint> points;
 };
+// A zone of the SGI demos (*PF ZONE_ABOX or ZONE_GBOX on an object of an OpenFlight file, as the loader of Intersim): a volume
+// that shows or hides the group of the object (its parent) as the eye is in it or not. The object is not drawn and not hit.
+// The volume is in the space of the group: a box along its axes (ABOX), or the planes of the faces of the object (GBOX, or an
+// ABOX turned by a matrix). A program that does not test the zones shows all the groups.
+struct Zone {
+    int node = -1;            // the group switched
+    bool switchOn = true;     // SWITCH_ON: the group is drawn only while the eye is in the volume; SWITCH_OFF: not while it is in
+    std::vector<Vec4> planes; // the point p is in the volume when dot(xyz, p) + w <= 0 for each plane
+    Mat4 toModel{1.0f};       // from the space of the group to the space of the model
+    bool contains(Vec3 p) const;
+};
+
 // a view saved in the file (the eyepoints of OpenFlight)
 struct View {
     std::string name;
@@ -245,6 +257,7 @@ struct Model {
     std::vector<Route> routes;
     std::vector<View> views;
     std::vector<Animator> animators;
+    std::vector<Zone> zones;
     Box bounds() const;
 };
 

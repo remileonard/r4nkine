@@ -294,6 +294,20 @@ static void testLegacyFormats(const std::string &dir) {
     auto f512 = assets::loadModel(dir + "/tri512.flt", &err);
     CHECK(f512 && f512->meshes.size() == 1 && (f512->meshes[0].vertices[0].color & 0xffffff) == 0x0000ff);
 
+    // the zones of the SGI demos: the cubes are volumes, not meshes; the triangle is drawn
+    auto zf = assets::loadModel(dir + "/zones.flt", &err);
+    CHECK(zf && zf->meshes.size() == 1 && zf->zones.size() == 2);
+    if (zf && zf->zones.size() == 2) {
+        for (const assets::Zone &z : zf->zones) {
+            const std::string &group = zf->nodes[z.node].name;
+            CHECK((group == "z1" && z.switchOn && z.planes.size() == 6) || (group == "z2" && !z.switchOn && z.planes.size() == 6));
+            CHECK(z.contains({0.5f, 1, 1.5f}) && z.contains({0.99f, 1.99f, 2.99f}) && !z.contains({1.5f, 1, 1.5f}) && !z.contains({0.5f, 1, -0.5f}));
+        }
+        for (const assets::Node &n : zf->nodes) {
+            CHECK(!(n.name == "box1" || n.name == "box2") || (n.meshes.empty() && n.isectMask == 0));
+        }
+    }
+
     auto f = assets::loadModel(dir + "/tri.flt", &err);
     CHECK(f != nullptr);
     if (f) {
