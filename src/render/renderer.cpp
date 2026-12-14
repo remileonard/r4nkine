@@ -580,6 +580,11 @@ bool facesInward(const assets::Mesh &mesh) {
     return count > 0 && sum / (double)count > 0.5;
 }
 
+// the opaque items are drawn by layer: the bases (0), then the decals by their level
+int decalLayer(const MaterialInstance &m) {
+    return m.params.decal && !m.params.depthEqual ? std::clamp(m.params.decalLevel, 1, 7) : 0;
+}
+
 } // namespace
 
 Renderer::Renderer(gpu::Device &device) : device_(device) {
@@ -681,7 +686,9 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
     bool tris = primitive == assets::Primitive::TRIANGLES;
     d.cull = m.doubleSided || wireframe_ || !tris ? gpu::CullMode::NONE : gpu::CullMode::BACK;
     d.blend = blend ? gpu::BlendMode::ALPHA : additive ? gpu::BlendMode::ADDITIVE : multiply ? gpu::BlendMode::MODULATE : gpu::BlendMode::NONE;
-    d.depthWrite = (!blend || m.blendDepthWrite) && !multiply && m.depthWrite;
+    // a decal does not write the depth: its base did; the decals over one base are drawn in order (decalLevel, then the sort)
+    // and the last one is seen, as the layers of Performer, instead of fighting at the same depth
+    d.depthWrite = (!blend || m.blendDepthWrite) && !multiply && m.depthWrite && !(m.decal && !m.depthEqual);
     if (m.depthEqual) {
         d.depthCompare = gpu::CompareOp::EQUAL;
     }
@@ -1215,11 +1222,13 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     auto t1 = clock::now();
     if (options_.sortByState) {
         std::sort(opaque_.begin(), opaque_.end(), [](const DrawItem &a, const DrawItem &b) {
-            return a.order != b.order ? a.order < b.order : a.key < b.key;
+            const int la = decalLayer(*a.material);
+            const int lb = decalLayer(*b.material);
+            return a.order != b.order ? a.order < b.order : la != lb ? la < lb : a.key < b.key;
         });
     } else {
         std::stable_sort(opaque_.begin(), opaque_.end(), [](const DrawItem &a, const DrawItem &b) {
-            return a.order < b.order;
+            return a.order != b.order ? a.order < b.order : decalLayer(*a.material) < decalLayer(*b.material);
         });
     }
     for (DrawItem &it : transparent_) {
