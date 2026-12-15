@@ -684,6 +684,10 @@ public:
         setCap(SCISSOR_TEST, false, scissorEnabled);
         GLbitfield mask = 0;
         if (c.color) {
+            if (!colorWrite) {
+                gl.ColorMask(TRUE_, TRUE_, TRUE_, TRUE_);
+                colorWrite = true;
+            }
             gl.ClearColor(c.r, c.g, c.b, c.a);
             mask |= COLOR_BUFFER_BIT;
         }
@@ -758,6 +762,11 @@ public:
         if (depthWrite != d.depthWrite) {
             gl.DepthMask(GLboolean(d.depthWrite));
             depthWrite = d.depthWrite;
+        }
+        if (colorWrite != d.colorWrite) {
+            const GLboolean on = GLboolean(d.colorWrite);
+            gl.ColorMask(on, on, on, on);
+            colorWrite = d.colorWrite;
         }
         GLenum func = compareOp(d.depthCompare);
         if (depthFunc != func) {
@@ -1144,6 +1153,7 @@ private:
         cullEnabled = depthEnabled = blendEnabled = offsetEnabled = scissorEnabled = -1;
         cullMode = frontFace = depthFunc = blendSrc = blendDst = polygonMode = 0;
         depthWrite = true;
+        colorWrite = true;
         for (auto &t : textureBound) {
             t = (uint32_t)-1;
         }
@@ -1222,6 +1232,7 @@ private:
     GLenum blendDst = 0;
     GLenum polygonMode = 0;
     bool depthWrite = true;
+    bool colorWrite = true;
     uint32_t textureBound[kMaxTextures] = {};
     struct UniformBinding {
         uint32_t buffer = 0;

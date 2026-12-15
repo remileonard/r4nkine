@@ -211,7 +211,10 @@ private:
     void addItem(const scene::Drawable &d, const Mat4 &world, Vec3 eye);
     // the matrices bulk_[first, first + count) of one drawable; depthAt: a point for the sort of the transparent items
     void addBulk(const scene::Drawable &d, uint32_t first, uint32_t count, Vec3 depthAt, Vec3 eye);
-    gpu::PipelineHandle pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements = false);
+    // depthOnly: the pipeline that writes only the depth (the pass of the decals)
+    gpu::PipelineHandle pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements = false, bool depthOnly = false);
+    // decalDepth: only the decals, by the pipelines that write only their depth
+    void drawItems(const std::vector<DrawItem> &items, bool decalDepth, const GpuMesh *&lastMesh, const MaterialInstance *&lastMaterial);
     void cullStatic(scene::Instancer &node, const Mat4 &world, Vec3 eye);
     bool createShaders();
     // false: no shadow

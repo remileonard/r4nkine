@@ -667,14 +667,14 @@ bool Renderer::createShaders() {
     return true;
 }
 
-gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements) {
+gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements, bool depthOnly) {
     const assets::Material &m = mat.params;
     // the discards of the shader: the alpha test, and the layers on a face that are not drawn without textures
     const bool discards = m.alpha == assets::AlphaMode::MASK || m.alphaTest > 0 || m.depthEqual || mat.indexTexture || !opaqueShader_;
     bool blend = m.alpha == assets::AlphaMode::BLEND;
     bool additive = m.alpha == assets::AlphaMode::ADDITIVE;
     bool multiply = m.alpha == assets::AlphaMode::MULTIPLY;
-    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (m.decal ? (uint32_t)std::clamp(m.decalLevel, 1, 7) << 20 : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u);
+    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (m.decal ? (uint32_t)std::clamp(m.decalLevel, 1, 7) << 20 : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u) | (depthOnly ? 1u << 23 : 0u);
     auto it = pipelines_.find(key);
     if (it != pipelines_.end()) {
         return it->second;
@@ -696,6 +696,11 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
         d.depthCompare = gpu::CompareOp::ALWAYS;
     }
     d.wireframe = wireframe_ && tris;
+    if (depthOnly) {
+        d.blend = gpu::BlendMode::NONE;
+        d.colorWrite = false;
+        d.depthWrite = true;
+    }
     if (m.decal && !m.depthEqual) {
         // each level over the one under it
         const float level = (float)std::clamp(m.decalLevel, 1, 7);
@@ -1415,45 +1420,10 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     }
     const GpuMesh *lastMesh = nullptr;
     const MaterialInstance *lastMaterial = nullptr;
-    for (auto *list : {&opaque_, &transparent_}) {
-        const std::vector<DrawItem> &items = *list;
-        for (size_t i = 0; i < items.size();) {
-            const DrawItem &it = items[i];
-            size_t j = i + 1;
-            uint32_t instances = it.count;
-            while (!it.placements && options_.instancing && j < items.size() && !items[j].placements && items[j].mesh == it.mesh && items[j].material == it.material && items[j].pipeline == it.pipeline) {
-                instances += items[j].count;
-                j++;
-            }
-            device_.bindPipeline(it.pipeline);
-            if (it.material != lastMaterial) {
-                device_.bindUniformBuffer(MATERIAL_SLOT, it.material->uniforms, 0, sizeof(MaterialBlock));
-                device_.bindTexture(0, it.material->texture ? it.material->texture : white_);
-                if (it.material->indexTexture) {
-                    device_.bindTexture(2, it.material->indexTexture);
-                }
-                device_.bindTexture(3, it.material->emissiveTexture ? it.material->emissiveTexture : white_);
-                device_.bindTexture(4, it.material->normalTexture ? it.material->normalTexture : white_);
-                device_.bindTexture(5, it.material->metallicRoughnessTexture ? it.material->metallicRoughnessTexture : white_);
-                device_.bindTexture(6, it.material->occlusionTexture ? it.material->occlusionTexture : white_);
-                device_.bindTexture(7, it.material->detailTexture ? it.material->detailTexture : white_);
-                lastMaterial = it.material;
-            }
-            if (it.mesh != lastMesh) {
-                device_.bindVertexBuffer(0, it.mesh->vertices);
-                device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
-                lastMesh = it.mesh;
-            }
-            if (it.placements) {
-                device_.bindUniformBuffer(DRAW_SLOT, drawUniforms_, it.drawOffset, sizeof(DrawBlock));
-                device_.bindVertexBuffer(1, it.placements, 0);
-            } else {
-                device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
-            }
-            device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
-            i = j;
-        }
-    }
+    drawItems(opaque_, false, lastMesh, lastMaterial);
+    // the decals write their depth after all the opaque items, as the layers of Performer: the transparent items under them are hidden
+    drawItems(opaque_, true, lastMesh, lastMaterial);
+    drawItems(transparent_, false, lastMesh, lastMaterial);
     device_.endPass();
     stats_.gpu = device_.takeStats();
     auto t4 = clock::now();
@@ -1462,6 +1432,50 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     stats_.shadowMs = ms(t2, t2s);
     stats_.uploadMs = ms(t2, t3);
     stats_.drawMs = ms(t3, t4);
+}
+
+void Renderer::drawItems(const std::vector<DrawItem> &items, bool decalDepth, const GpuMesh *&lastMesh, const MaterialInstance *&lastMaterial) {
+    for (size_t i = 0; i < items.size();) {
+        const DrawItem &it = items[i];
+        const assets::AlphaMode alpha = it.material->params.alpha;
+        if (decalDepth && (decalLayer(*it.material) == 0 || (alpha != assets::AlphaMode::NONE && alpha != assets::AlphaMode::MASK))) {
+            i++;
+            continue;
+        }
+        size_t j = i + 1;
+        uint32_t instances = it.count;
+        while (!it.placements && options_.instancing && j < items.size() && !items[j].placements && items[j].mesh == it.mesh && items[j].material == it.material && items[j].pipeline == it.pipeline) {
+            instances += items[j].count;
+            j++;
+        }
+        device_.bindPipeline(decalDepth ? pipelineFor(*it.material, it.mesh->primitive, bool(it.placements), true) : it.pipeline);
+        if (it.material != lastMaterial) {
+            device_.bindUniformBuffer(MATERIAL_SLOT, it.material->uniforms, 0, sizeof(MaterialBlock));
+            device_.bindTexture(0, it.material->texture ? it.material->texture : white_);
+            if (it.material->indexTexture) {
+                device_.bindTexture(2, it.material->indexTexture);
+            }
+            device_.bindTexture(3, it.material->emissiveTexture ? it.material->emissiveTexture : white_);
+            device_.bindTexture(4, it.material->normalTexture ? it.material->normalTexture : white_);
+            device_.bindTexture(5, it.material->metallicRoughnessTexture ? it.material->metallicRoughnessTexture : white_);
+            device_.bindTexture(6, it.material->occlusionTexture ? it.material->occlusionTexture : white_);
+            device_.bindTexture(7, it.material->detailTexture ? it.material->detailTexture : white_);
+            lastMaterial = it.material;
+        }
+        if (it.mesh != lastMesh) {
+            device_.bindVertexBuffer(0, it.mesh->vertices);
+            device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
+            lastMesh = it.mesh;
+        }
+        if (it.placements) {
+            device_.bindUniformBuffer(DRAW_SLOT, drawUniforms_, it.drawOffset, sizeof(DrawBlock));
+            device_.bindVertexBuffer(1, it.placements, 0);
+        } else {
+            device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
+        }
+        device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
+        i = j;
+    }
 }
 
 // a sphere about the view up to shadowDistance, its center snapped to the texels so that the shadows do not shimmer

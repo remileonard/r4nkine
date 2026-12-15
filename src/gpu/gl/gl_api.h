@@ -164,6 +164,7 @@ enum : GLenum {
     X(void, ClearDepth, (GLdouble d))                                                                                                                  \
     X(void, Clear, (GLbitfield mask))                                                                                                                  \
     X(void, DepthMask, (GLboolean flag))                                                                                                               \
+    X(void, ColorMask, (GLboolean r, GLboolean g, GLboolean b, GLboolean a))                                                                           \
     X(void, DepthFunc, (GLenum func))                                                                                                                  \
     X(void, CullFace, (GLenum mode))                                                                                                                   \
     X(void, FrontFace, (GLenum mode))                                                                                                                  \
