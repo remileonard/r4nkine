@@ -850,6 +850,7 @@ void drawPanel(example::Window &win, Options &options, Race &race, const Lap &la
     gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
     gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
     gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
+    gui.slider("Suspension (N/m)", player.settings.spring, 10000, 100000, "%.0f");
     gui.slider("Steering (rad)", player.settings.maxSteer, 0.1f, 0.6f, "%.2f");
     if (gui.button("Back on the Route (R)")) {
         race.resetPlayer();
