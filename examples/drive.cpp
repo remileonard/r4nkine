@@ -986,7 +986,8 @@ int main(int argc, char **argv) {
     r4::render::Environment &env = renderer.environment();
     env.lightDirection = r4::normalize(Vec3{0.4f, 0.5f, -0.75f});
     env.ambient = {0.45f, 0.45f, 0.5f};
-    env.clearColor = {0.55f, 0.7f, 0.9f, 1};
+    // dark green: the sky is in the circuit, the clear color is seen under the ground
+    env.clearColor = {0.1f, 0.2f, 0.08f, 1};
 
     // the graph: the world (the decor, nothing to update: APP skips it) and the cars (each with its APP callback)
     auto root = r4::scene::make<r4::scene::Group>();
