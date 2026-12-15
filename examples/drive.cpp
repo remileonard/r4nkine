@@ -105,6 +105,9 @@ struct Car {
     }
 };
 
+// the box of the inertia of a car, m
+const Vec3 kBodySize{1.6f, 3.1f, 0.6f};
+
 // a box of this size and mass: its inertia, inverted
 Mat3 inverseBoxInertia(float mass, Vec3 size) {
     const Vec3 s2 = size * size;
@@ -113,7 +116,7 @@ Mat3 inverseBoxInertia(float mass, Vec3 size) {
 
 // the wheels of an F3 (car2 of Macau): the front axle at y 0.98, the rear at -0.97, the centers 0.25 above the ground
 void setupCar(Car &car, const Settings &set) {
-    car.inverseInertia = inverseBoxInertia(set.mass, {1.6f, 3.1f, 0.6f});
+    car.inverseInertia = inverseBoxInertia(set.mass, kBodySize);
     const float z = 0.25f - car.centerOfMass.z;
     const Vec3 at[4] = {{-0.58f, 0.98f, z}, {0.58f, 0.98f, z}, {-0.67f, -0.97f, z}, {0.67f, -0.97f, z}};
     for (int i = 0; i < 4; i++) {
@@ -850,6 +853,9 @@ void drawPanel(example::Window &win, Options &options, Race &race, const Lap &la
     gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
     gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
     gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
+    if (gui.slider("Mass (kg)", player.settings.mass, 300, 1500, "%.0f")) {
+        player.body.inverseInertia = inverseBoxInertia(player.settings.mass, kBodySize);
+    }
     gui.slider("Suspension (N/m)", player.settings.spring, 10000, 100000, "%.0f");
     gui.slider("Steering (rad)", player.settings.maxSteer, 0.1f, 0.6f, "%.2f");
     if (gui.button("Back on the Route (R)")) {
