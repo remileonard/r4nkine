@@ -1,0 +1,11 @@
+# a square of 100 with fillets of 20, closed
+speed 10 100
+line 0 0 5 100 0 5
+fillet 20
+line 100 0 5 100 100 5
+fillet 20
+line 100 100 5 0 100 5
+fillet 20
+line 0 100 5 0 0 5
+fillet 20
+close

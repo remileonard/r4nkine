@@ -17,6 +17,7 @@
 //     -vr              the views in a headset, with OpenXR (Windows)
 //     file.path        a path of the eye of perfly over the file before it (speed, line, fillet, close): t flies the tour
 //     file.ad          an aircraft of the SGI flight demos: its model with its moving parts in place, Z up, and its stores
+//     file.perfly      a config of perfly: its scene, its places (saved views), its start, its vehicles (traffic), its tether views
 // The routes of an OpenFlight file of the SGI demos (*PF comments) are tours (HOST_RT) or traffic (a model on its route); its saved
 // views (the eyepoints) are in the Camera panel.
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
@@ -171,53 +172,6 @@ Mat4 poseOn(const render::CameraPath &path, float s, bool backward = false) {
     return translate(a.point) * rotate(radians(axes::headingOf(a.direction)), axes::kUp) * rotate(radians(axes::pitchOf(a.direction)), axes::kRight) * rotate(radians(a.roll), axes::kForward);
 }
 
-// a config of perfly over its model: the places of its menu Reposition (saved views), its vehicles on their paths (traffic that the
-// eye can be tied to), its tether views
-void applyPerfly(App &app, render::Renderer &renderer, const PerflyConfig &config, const scene::NodePtr &place, const scene::NodePtr &node) {
-    const Mat4 toWorld = place->matrix() * node->matrix();
-    for (const PerflyConfig::Location &l : config.locations) {
-        SavedView sv;
-        sv.name = l.name;
-        sv.eye = transformPoint(toWorld, l.position);
-        sv.heading = l.angles.x;
-        sv.pitch = l.angles.y;
-        app.views.push_back(sv);
-    }
-    std::string error;
-    for (const PerflyConfig::Vehicle &v : config.vehicles) {
-        Tour t;
-        t.name = v.name;
-        auto model = assets::loadModel(assets::findAsset(config.dir, v.model), &error);
-        if (!model || !t.path.load(assets::findAsset(config.dir, v.path), &error) || t.path.empty()) {
-            std::fprintf(stderr, "r4fly: vehicle %s: %s\n", v.name.c_str(), error.c_str());
-            app.errors.push_back(v.name + ": " + error);
-            continue;
-        }
-        // the frame of the path (the space of the model), the vehicle in it
-        auto frame = scene::make<scene::Group>();
-        frame->setName(v.name);
-        frame->setMatrix(node->matrix());
-        auto vehicle = scene::make<scene::Group>();
-        vehicle->setName(v.name + " model");
-        vehicle->addChild(renderer.upload(*model));
-        frame->addChild(vehicle);
-        place->addChild(frame);
-        t.place = place;
-        t.toPlace = node->matrix();
-        t.vehicle = vehicle;
-        t.vehicleRest = v.rest;
-        t.traffic = true;
-        t.line = makePathLine(renderer, t.path, t.name, 0xff3080ffu);
-        t.line->setMatrix(t.toPlace);
-        place->addChild(t.line);
-        std::printf("r4fly: vehicle %s: %s on %s, %.0f units at %.0f a second\n", v.name.c_str(), v.model.c_str(), v.path.c_str(), t.path.length(), t.path.speed);
-        app.traffic.push_back(std::move(t));
-    }
-    if (!config.tethers.empty()) {
-        app.tetherViews = config.tethers;
-    }
-}
-
 // a group SHADOW under n, its parent, and the matrix from the space of the children of n to that parent
 bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::Node *&parent, Mat4 &toParent) {
     for (const scene::NodePtr &c : n.children()) {
@@ -242,49 +196,6 @@ bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::No
 constexpr uint32_t GROUND_ISECT = assets::ISECT_SOLID;
 
 // the shadow flat on the ground under the model, turned to its heading; hidden when nothing is under it
-// an aircraft of the SGI flight demos: its moving parts at their joints, the model turned from Z down to Z up
-void placeAircraftParts(assets::Model &model, const AircraftConfig &ad) {
-    for (const AircraftConfig::Part &part : ad.parts) {
-        bool found = false;
-        for (assets::Node &n : model.nodes) {
-            if (n.name == part.node) {
-                n.local = translate(part.joint) * n.local;
-                found = true;
-            }
-        }
-        if (!found) {
-            std::fprintf(stderr, "r4fly: %s: no node %s\n", ad.model.c_str(), part.node.c_str());
-        }
-    }
-    if (!model.nodes.empty()) {
-        model.nodes[0].local = rotate(radians(180.0f), Vec3{1, 0, 0}) * model.nodes[0].local;
-    }
-}
-
-// its stores: a model at each hardpoint, in the frame of the model (under its root node)
-void addAircraftStores(render::Renderer &renderer, const scene::NodePtr &node, const AircraftConfig &ad) {
-    std::map<std::string, std::shared_ptr<assets::Model>> models;
-    for (const AircraftConfig::Store &store : ad.stores) {
-        auto it = models.find(store.model);
-        if (it == models.end()) {
-            const std::string path = assets::findAsset(ad.dir, store.model);
-            std::string error;
-            std::shared_ptr<assets::Model> m = path.empty() ? nullptr : assets::loadModel(path, &error);
-            if (!m) {
-                std::fprintf(stderr, "r4fly: %s: the store %s %s\n", ad.model.c_str(), store.model.c_str(), path.empty() ? "not found" : error.c_str());
-            }
-            it = models.emplace(store.model, m).first;
-        }
-        if (it->second) {
-            auto place = scene::make<scene::Group>();
-            place->setName(store.model);
-            place->setMatrix(translate(store.position));
-            place->addChild(renderer.upload(*it->second));
-            node->addChild(place);
-        }
-    }
-}
-
 // the zones of the SGI demos, as cperfly before its culling: a group of SWITCH_ON is drawn only while the eye is in its volume, a
 // group of SWITCH_OFF only while it is out; a group not drawn is not hit by the queries either
 void updateZones(App &app, Vec3 eye) {
@@ -338,8 +249,8 @@ void updateTours(App &app, float dt) {
         const Tour &t = app.traffic[app.tether];
         const Mat4 frame = t.toWorld() * poseOn(t.path, t.distance, t.speed < 0);
         if (app.tetherView >= 0 && app.tetherView < (int)app.tetherViews.size()) {
-            const TetherView &tv = app.tetherViews[app.tetherView];
-            const Vec3 look = normalize(transformVector(frame, transformVector(hprMatrix(tv.hpr), axes::kForward)));
+            const assets::Tether &tv = app.tetherViews[app.tetherView];
+            const Vec3 look = normalize(transformVector(frame, transformVector(axes::hprMatrix(tv.hpr), axes::kForward)));
             app.viewer.setEye(transformPoint(frame, tv.offset));
             app.viewer.setAngles(axes::headingOf(look), std::clamp(axes::pitchOf(look), -89.0f, 89.0f), 0);
         } else {
@@ -513,10 +424,11 @@ int main(int argc, char **argv) {
     bool vr = false;
     std::string soundFile;
     bool hrtf = false;
-    std::unique_ptr<PerflyConfig> perfly;           // a .perfly on the command line
-    std::string perflyModel;                        // its first model, where its positions are
-    std::map<std::string, AircraftConfig> aircraft; // the .ad files, by the path of their model
     std::vector<std::string> files;
+    // the view of the start of the first file that has one
+    bool hasStart = false;
+    SavedView start;
+    bool startWalk = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-size" && i + 1 < argc) {
@@ -576,35 +488,6 @@ int main(int argc, char **argv) {
             app.printStats = true;
         } else if (!a.empty() && a[0] == '-') {
             usage();
-        } else if (a.size() > 7 && a.compare(a.size() - 7, 7, ".perfly") == 0) {
-            // a config of perfly: its search paths, its models, and the rest once they are loaded
-            perfly = std::make_unique<PerflyConfig>();
-            std::string perflyError;
-            if (!loadPerflyConfig(a, *perfly, &perflyError)) {
-                std::fprintf(stderr, "r4fly: %s\n", perflyError.c_str());
-                return 1;
-            }
-            for (const std::string &dir : perfly->searchPaths) {
-                assets::addSearchPath(dir);
-            }
-            perflyModel = assets::findAsset(perfly->dir, perfly->models[0]);
-            for (const std::string &m : perfly->models) {
-                files.push_back(assets::findAsset(perfly->dir, m));
-            }
-        } else if (a.size() > 3 && a.compare(a.size() - 3, 3, ".ad") == 0) {
-            AircraftConfig ad;
-            std::string adError;
-            if (!loadAircraftConfig(a, ad, &adError)) {
-                std::fprintf(stderr, "r4fly: %s\n", adError.c_str());
-                return 1;
-            }
-            std::string model = assets::findAsset(ad.dir, ad.model);
-            if (model.empty()) {
-                std::fprintf(stderr, "r4fly: %s: %s not found\n", a.c_str(), ad.model.c_str());
-                return 1;
-            }
-            aircraft[model] = ad;
-            files.push_back(model);
         } else {
             files.push_back(a);
         }
@@ -684,10 +567,6 @@ int main(int argc, char **argv) {
             app.errors.push_back(f.substr(f.find_last_of("/\\") + 1) + ": " + error);
             continue;
         }
-        const auto ad = aircraft.find(f);
-        if (ad != aircraft.end()) {
-            placeAircraftParts(*model, ad->second);
-        }
         std::vector<scene::NodePtr> nodes;
         if (int skies = assets::markSky(*model)) {
             std::printf("r4fly: %s: %d materials of the sky: unlit, no shadows\n", f.c_str(), skies);
@@ -697,9 +576,6 @@ int main(int argc, char **argv) {
             if (an.node >= 0 && an.node < (int)nodes.size() && nodes[an.node]) {
                 app.animated.push_back({nodes[an.node], an});
             }
-        }
-        if (ad != aircraft.end()) {
-            addAircraftStores(renderer, node, ad->second);
         }
         if (state >= 0) {
             node->setStateFilter((uint32_t)state);
@@ -756,11 +632,22 @@ int main(int argc, char **argv) {
             }
             Tour t;
             t.name = r.name.empty() ? "route" : r.name;
-            std::vector<render::CameraPath::Waypoint> wp;
-            for (const assets::RoutePoint &p : r.points) {
-                wp.push_back({p.position, p.speed, p.pitch, p.roll, p.wait});
+            if (r.pathSpeed) {
+                // a vehicle of a config of perfly: the speed of its path, reached with its acceleration
+                std::vector<Vec3> points;
+                for (const assets::RoutePoint &p : r.points) {
+                    points.push_back(p.position);
+                }
+                t.path.setPoints(points, r.closed);
+                t.path.speed = r.points[0].speed;
+                t.path.acceleration = r.acceleration;
+            } else {
+                std::vector<render::CameraPath::Waypoint> wp;
+                for (const assets::RoutePoint &p : r.points) {
+                    wp.push_back({p.position, p.speed, p.pitch, p.roll, p.wait});
+                }
+                t.path.setWaypoints(wp, r.closed);
             }
-            t.path.setWaypoints(wp, r.closed);
             t.place = place;
             t.toPlace = r.toModel;
             t.start = r.start;
@@ -788,9 +675,15 @@ int main(int argc, char **argv) {
             sv.heading = v.heading;
             sv.pitch = v.pitch;
             app.views.push_back(sv);
+            if (v.start && !hasStart) {
+                hasStart = true;
+                start = sv;
+                startWalk = v.walk;
+            }
         }
-        if (perfly && f == perflyModel) {
-            applyPerfly(app, renderer, *perfly, place, node);
+        // the tether views of a config of perfly
+        if (!model->tethers.empty()) {
+            app.tetherViews = model->tethers;
         }
         x += 2.2f;
         app.files.push_back(std::move(lf));
@@ -876,12 +769,10 @@ int main(int argc, char **argv) {
 #endif
 
     app.resetView();
-    // the start of a config of perfly: its position and angles (-p, -e), on the ground in drive (-d)
-    if (perfly && perfly->hasPosition && !app.files.empty()) {
-        const LoadedFile &first = app.files[0];
-        const Vec3 eye = transformPoint(first.place->matrix() * first.node->matrix(), perfly->position);
-        app.viewer.setMode(perfly->drive ? render::Viewer::Mode::WALK : render::Viewer::Mode::FLY);
-        app.viewer.place(eye, perfly->angles.x, perfly->angles.y);
+    // the view of the start of a file (a config of perfly: -p, -e), on the ground in drive (-d)
+    if (hasStart) {
+        app.viewer.setMode(startWalk ? render::Viewer::Mode::WALK : render::Viewer::Mode::FLY);
+        app.viewer.place(start.eye, start.heading, start.pitch);
     }
     for (size_t i = 0; i < app.tours.size(); ++i) {
         if (app.tours[i].name == tourName) {

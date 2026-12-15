@@ -43,4 +43,9 @@ inline float pitchOf(Vec3 d) {
     return l > 0 ? degrees(std::asin(std::clamp(dot(d, kUp) / l, -1.0f, 1.0f))) : 0.0f;
 }
 
+// heading (about Z), pitch (about X), roll (about Y), degrees, as Performer
+inline Mat4 hprMatrix(Vec3 hpr) {
+    return rotate(radians(hpr.x), kUp) * rotate(radians(hpr.y), kRight) * rotate(radians(hpr.z), kForward);
+}
+
 } // namespace r4::axes

@@ -228,7 +228,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
             }
             if (app.tether >= 0 && !app.tetherViews.empty()) {
                 std::vector<std::string> views;
-                for (const TetherView &tv : app.tetherViews) {
+                for (const assets::Tether &tv : app.tetherViews) {
                     views.push_back(tv.name);
                 }
                 g.menu("Tether View", app.tetherView, views);

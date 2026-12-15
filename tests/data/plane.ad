@@ -1,0 +1,5 @@
+# an aircraft of the SGI flight demos: its model, a moving part at its joint, a store
+MODELFILE tri.flt
+SWING g1 1 2 3 0 45
+HARDPOINT 4 0 0 LRMISSILE tri.flt
+DATA 1 2 3

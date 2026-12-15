@@ -137,6 +137,91 @@ Box Model::bounds() const {
     return box;
 }
 
+// the matrix from the space of the children of node to the space of the model (the parent of the root)
+static Mat4 matrixUnder(const Model &model, int node) {
+    std::vector<int> parent(model.nodes.size(), -1);
+    for (int i = 0; i < (int)model.nodes.size(); i++) {
+        for (int c : model.nodes[i].children) {
+            if (c > 0 && c < (int)parent.size()) {
+                parent[c] = i;
+            }
+        }
+    }
+    Mat4 m(1.0f);
+    for (int n = node; n >= 0; n = parent[n]) {
+        m = model.nodes[n].local * m;
+    }
+    return m;
+}
+
+int appendModel(Model &into, const Model &from, int parent, const Mat4 &local) {
+    if (from.nodes.empty()) {
+        return -1;
+    }
+    const int images = (int)into.images.size();
+    const int materials = (int)into.materials.size();
+    const int meshes = (int)into.meshes.size();
+    const int nodes = (int)into.nodes.size();
+    for (const Image &i : from.images) {
+        into.images.push_back(i);
+    }
+    for (Material m : from.materials) {
+        for (int *i : {&m.diffuseImage, &m.emissiveImage, &m.normalImage, &m.metallicRoughnessImage, &m.occlusionImage, &m.detailImage, &m.indexImage}) {
+            if (*i >= 0) {
+                *i += images;
+            }
+        }
+        into.materials.push_back(m);
+    }
+    for (Mesh m : from.meshes) {
+        if (m.material >= 0) {
+            m.material += materials;
+        }
+        into.meshes.push_back(std::move(m));
+    }
+    for (Node n : from.nodes) {
+        for (int &m : n.meshes) {
+            m += meshes;
+        }
+        for (int &c : n.children) {
+            c += nodes;
+        }
+        into.nodes.push_back(std::move(n));
+    }
+    into.nodes[nodes].local = local * into.nodes[nodes].local;
+    if (parent >= 0 && parent < nodes) {
+        into.nodes[parent].children.push_back(nodes);
+    }
+    // from the space of from to the space of into
+    const Mat4 toInto = (parent >= 0 && parent < nodes ? matrixUnder(into, parent) : Mat4(1.0f)) * local;
+    for (Route r : from.routes) {
+        r.node = r.node >= 0 ? r.node + nodes : -1;
+        r.vehicle = r.vehicle >= 0 ? r.vehicle + nodes : -1;
+        r.toModel = toInto * r.toModel;
+        into.routes.push_back(r);
+    }
+    for (View v : from.views) {
+        const Vec3 d = transformVector(toInto, transformVector(axes::hprMatrix({v.heading, v.pitch, 0}), axes::kForward));
+        v.eye = transformPoint(toInto, v.eye);
+        v.heading = axes::headingOf(d);
+        v.pitch = axes::pitchOf(d);
+        into.views.push_back(v);
+    }
+    for (Animator a : from.animators) {
+        a.node = a.node >= 0 ? a.node + nodes : -1;
+        into.animators.push_back(a);
+    }
+    for (Zone z : from.zones) {
+        z.node = z.node >= 0 ? z.node + nodes : -1;
+        z.toModel = toInto * z.toModel;
+        into.zones.push_back(z);
+    }
+    for (const Tether &t : from.tethers) {
+        into.tethers.push_back(t);
+    }
+    return nodes;
+}
+
 static std::vector<std::string> &paths() {
     static std::vector<std::string> p;
     return p;
@@ -258,7 +343,7 @@ static std::string extensionOf(const std::string &path) {
 }
 
 std::vector<std::string> modelExtensions() {
-    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "iv", "gltf", "glb"};
+    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "iv", "gltf", "glb", "ad", "perfly"};
     std::vector<std::string> all = own;
     for (const std::string &e : assimpExtensions()) {
         if (std::find(own.begin(), own.end(), e) == own.end()) {
@@ -299,6 +384,12 @@ std::shared_ptr<Model> loadModel(const std::string &path, std::string *error) {
     }
     if (ext == "iv") {
         return loadInventor(path, error);
+    }
+    if (ext == "ad") {
+        return loadAircraft(path, error);
+    }
+    if (ext == "perfly") {
+        return loadPerfly(path, error);
     }
     if (ext == "gltf" || ext == "glb") {
         std::string why;

@@ -1285,6 +1285,58 @@ static void testCfltAndPaths(const std::string &dir) {
     fs::remove_all(root, ec);
 }
 
+// the aircraft files (.ad) and the configs of perfly (.perfly) are models
+static void testPerflyFiles(const std::string &dir) {
+    std::string err;
+    auto tri = assets::loadModel(dir + "/tri.flt", &err);
+    auto ad = assets::loadModel(dir + "/plane.ad", &err);
+    CHECK(tri && ad);
+    if (tri && ad) {
+        // the part at its joint, the model turned from Z down to Z up, the store under the root
+        for (size_t i = 0; i < tri->nodes.size(); i++) {
+            if (tri->nodes[i].name == "g1") {
+                CHECK(near(transformPoint(ad->nodes[i].local, {0, 0, 0}), transformPoint(tri->nodes[i].local, {0, 0, 0}) + Vec3{1, 2, 3}, 1e-5f));
+            }
+        }
+        CHECK(near(transformPoint(ad->nodes[0].local, transformPoint(glm::inverse(tri->nodes[0].local), {0, 1, 1})), {0, -1, -1}, 1e-5f));
+        CHECK(ad->meshes.size() == 2 * tri->meshes.size() && ad->materials.size() == 2 * tri->materials.size());
+        const int store = (int)tri->nodes.size();
+        CHECK((int)ad->nodes.size() == 2 * store && ad->nodes[store].name == "tri.flt");
+        CHECK(std::find(ad->nodes[0].children.begin(), ad->nodes[0].children.end(), store) != ad->nodes[0].children.end());
+        CHECK(near(transformPoint(ad->nodes[store].local, transformPoint(glm::inverse(tri->nodes[0].local), {0, 0, 0})), {4, 0, 0}, 1e-5f));
+    }
+    auto scene = assets::loadModel(dir + "/scene.perfly", &err);
+    CHECK(scene != nullptr);
+    if (!scene) {
+        std::fprintf(stderr, "%s\n", err.c_str());
+        return;
+    }
+    // the model at the root, the place and the start as views
+    CHECK(scene->nodes[0].name == "scene.perfly" && scene->nodes[1].name == "tri.flt");
+    CHECK(scene->views.size() == 2);
+    if (scene->views.size() == 2) {
+        const assets::View &place = scene->views[0];
+        CHECK(place.name == "Place" && near(place.eye, {4, 5, 6}) && near(place.heading, 30) && near(place.pitch, 10) && !place.start);
+        const assets::View &start = scene->views[1];
+        CHECK(start.start && start.walk && near(start.eye, {1, 2, 3}) && near(start.heading, 90));
+    }
+    // the vehicle: a route at the speed of its path, closed, its model at rest (X forward to Y forward, scale 2)
+    CHECK(scene->routes.size() == 1);
+    if (scene->routes.size() == 1) {
+        const assets::Route &r = scene->routes[0];
+        CHECK(r.name == "Car" && !r.host && r.closed && r.pathSpeed && near(r.acceleration, 100));
+        CHECK(r.points.size() > 8 && near(r.points[0].speed, 10) && near(r.points[0].position, {20, 0, 5}, 1e-3f));
+        CHECK(r.node > 0 && r.vehicle > 0 && scene->nodes[r.node].name == "Car" && scene->nodes[r.vehicle].name == "Car model");
+        CHECK(near(transformPoint(scene->nodes[r.vehicle].local, {1, 0, 0}), {0, 2, 0}, 1e-5f));
+        CHECK(!scene->nodes[r.vehicle].children.empty());
+    }
+    CHECK(scene->tethers.size() == 1 && scene->tethers[0].name == "Above" && near(scene->tethers[0].offset, {0, -10, 5}) && near(scene->tethers[0].hpr.y, -20));
+    // the path of the vehicle, read by the camera path as by the loader
+    render::CameraPath path;
+    CHECK(path.load(dir + "/square.path", &err) && path.closed() && path.points().size() == scene->routes[0].points.size());
+    CHECK(!assets::loadModel(dir + "/none.perfly", &err));
+}
+
 int main(int argc, char **argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/data";
     testMath();
@@ -1304,6 +1356,7 @@ int main(int argc, char **argv) {
     testFixedStep();
     testViewer();
     testCameraPath();
+    testPerflyFiles(dir);
     testPfi();
     testSgiDimension2();
     testCfltAndPaths(dir);

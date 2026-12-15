@@ -65,62 +65,6 @@ struct Tour {
     }
 };
 
-// a view tied to a moving model (the tether views of perfly): the eye at offset in the frame of its path (Y forward, Z up), turned
-// by hpr (degrees) from the way it goes
-struct TetherView {
-    std::string name;
-    Vec3 offset{0.0f};
-    Vec3 hpr{0.0f};
-};
-
-// a config file of perfly (.perfly): the models and options of its "cmdline" lines (-p, -e, -d, -F), the places of its menu
-// "Reposition" (loc), its vehicles on paths and its tether views; the positions in the units of the first model
-struct PerflyConfig {
-    std::string dir; // of the file, with its slash
-    std::vector<std::string> models;
-    std::vector<std::string> searchPaths;
-    bool hasPosition = false;
-    Vec3 position{0.0f};
-    Vec3 angles{0.0f}; // heading, pitch, roll
-    bool drive = false;
-    struct Location {
-        std::string name;
-        Vec3 position;
-        Vec3 angles;
-    };
-    std::vector<Location> locations;
-    struct Vehicle {
-        std::string name;
-        std::string model;
-        std::string path;
-        Mat4 rest{1.0f}; // from the model to the frame of its path (Y forward, Z up); a vehicle of perfly has X forward
-    };
-    std::vector<Vehicle> vehicles;
-    std::vector<TetherView> tethers;
-};
-bool loadPerflyConfig(const std::string &path, PerflyConfig &config, std::string *error);
-
-// an aircraft file of the SGI flight demos (.ad): its model (MODELFILE), the places of its moving parts, modeled about their
-// joint (SWING the wings, PITCHROLL the elevators, WHEEL the gear: a DOF node and its joint) and its stores (HARDPOINT: a place
-// and a model); the frame of the model: X forward, Y right, Z down, in the units of the model
-struct AircraftConfig {
-    std::string dir; // of the file, with its slash
-    std::string model;
-    struct Part {
-        std::string node;
-        Vec3 joint{0.0f};
-    };
-    std::vector<Part> parts;
-    struct Store {
-        Vec3 position{0.0f};
-        std::string model;
-    };
-    std::vector<Store> stores;
-};
-bool loadAircraftConfig(const std::string &path, AircraftConfig &config, std::string *error);
-// heading (about Z), pitch (about X), roll (about Y), degrees, as Performer
-Mat4 hprMatrix(Vec3 hpr);
-
 // a view saved in a file, in the world
 struct SavedView {
     std::string name;
@@ -154,7 +98,7 @@ struct App {
     // the eye tied to a model of the traffic (an index in traffic, -1: free), with one of the tether views
     int tether = -1;
     int tetherView = 0;
-    std::vector<TetherView> tetherViews;
+    std::vector<assets::Tether> tetherViews;
     void playTour(bool on) {
         touring = on && tour >= 0 && tour < (int)tours.size();
         if (touring) {

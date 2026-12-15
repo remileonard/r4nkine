@@ -1,0 +1,5 @@
+# a config of perfly: a scene, its places, its start, a vehicle on its path, a tether view
+cmdline -p 1,2,3 -e 90,0,0 -d -E clear tri.flt
+loc "Place" 4 5 6 30 10 0
+vehicle "Car" tri.flt square.path 0 0 0 0 0 0 2
+tetherview "Above" 0 -10 5 0 -20 0

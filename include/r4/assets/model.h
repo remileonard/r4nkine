@@ -184,7 +184,7 @@ struct Node {
 
 // A route of the SGI demos, in the *PF comments of an OpenFlight file: a group with ROUTE, an object of points (faces of one vertex),
 // each with UNITS, SPEED, P and R; HOST_RT: the eye travels it; HOST_START: the route of the start; an external reference in the
-// group: the model that travels it.
+// group: the model that travels it. A vehicle of a config of perfly (.perfly) is a route too: its path of perfly (.path) in points.
 struct RoutePoint {
     Vec3 position;         // in the space of the route
     float speed = 0;       // units of the model a second, from there
@@ -202,6 +202,10 @@ struct Route {
     bool start = false;   // the route of the start
     bool closed = false;  // its last point is its first
     float smoothTime = 0; // seconds: the eye follows the turns of the route with this delay (SMOOTH_TIME=)
+    // a path of perfly: one speed for all the points (theirs; below 0: backward along the route), reached with acceleration (units
+    // a second squared, 0: at once); else the speed of each point, at once
+    bool pathSpeed = false;
+    float acceleration = 0;
     std::vector<RoutePoint> points;
 };
 // A zone of the SGI demos (*PF ZONE_ABOX or ZONE_GBOX on an object of an OpenFlight file, as the loader of Intersim): a volume
@@ -223,6 +227,16 @@ struct View {
     float heading = 0; // degrees, 0 along +Y, positive to the left
     float pitch = 0;   // degrees, positive up
     float fov = 0;     // degrees, 0: not given
+    bool start = false; // the view at the start (a config of perfly: -p and -e)
+    bool walk = false;  // with start: the eye on the ground (perfly -d), else it flies
+};
+
+// a view tied to a vehicle (the tether views of perfly): the eye at offset in the frame of its route (Y forward, Z up), turned by
+// hpr (degrees: heading, pitch, roll) from the way it goes
+struct Tether {
+    std::string name;
+    Vec3 offset{0.0f};
+    Vec3 hpr{0.0f};
 };
 
 // a transform that moves by itself (the engines of Open Inventor): the local matrix of its node at a time, in seconds.
@@ -258,8 +272,13 @@ struct Model {
     std::vector<View> views;
     std::vector<Animator> animators;
     std::vector<Zone> zones;
+    std::vector<Tether> tethers;
     Box bounds() const;
 };
+
+// from under the node parent of into, at the matrix local: a copy of from (its nodes, meshes, materials, images, routes, views,
+// animators, zones and tethers, their places in the space of into); the index in into of the root of from
+int appendModel(Model &into, const Model &from, int parent, const Mat4 &local);
 
 // by the extension of the file; null, and *error, when it cannot be read
 std::shared_ptr<Model> loadModel(const std::string &path, std::string *error = nullptr);
@@ -300,6 +319,27 @@ std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error);
 // the SuperViewer model files of SGI (.sv): materials, textures, models of polygons (concave ones too)
 std::shared_ptr<Model> loadSV(const std::string &path, std::string *error);
 std::shared_ptr<Model> loadInventor(const std::string &path, std::string *error);
+// an aircraft file of the SGI flight demos (.ad): its model (MODELFILE) turned from Z down to Z up, its moving parts at their joints
+// (SWING, PITCHROLL, WHEEL) and its stores (HARDPOINT)
+std::shared_ptr<Model> loadAircraft(const std::string &path, std::string *error);
+// a config file of perfly (.perfly): a scene of its models (cmdline), its places (loc: views), its start (-p, -e, -d: the start
+// view), its vehicles on their paths (vehicle: routes) and its tether views (tetherview); its search paths (-F) are added
+std::shared_ptr<Model> loadPerfly(const std::string &path, std::string *error);
+// a path of perfly (.path, the pfuPath of libpfutil), a command on each line, # for a comment:
+//   speed V A                      the speed V (units a second; below 0 backward along the path), reached with the
+//                                  acceleration A (units a second squared)
+//   line x0 y0 z0 x1 y1 z1         a straight line
+//   fillet R                       an arc of radius R between the line before and the line after, tangent to the two
+//   close                          the path loops: the end goes back to the start
+// The arcs become short lines (steps of 2 degrees at most); closed, the first point is not repeated.
+struct PerflyPath {
+    std::vector<Vec3> points;
+    bool closed = false;
+    float speed = 10;
+    float acceleration = 10;
+};
+bool parsePerflyPath(const std::string &text, PerflyPath &path, std::string *error = nullptr);
+bool loadPerflyPath(const std::string &file, PerflyPath &path, std::string *error = nullptr);
 // glTF 2.0 (.gltf, .glb)
 std::shared_ptr<Model> loadGLTF(const std::string &path, std::string *error);
 // the other formats, read by Assimp when R4nkine is built with it (R4_WITH_ASSIMP); loadModel uses it for the extensions without a loader

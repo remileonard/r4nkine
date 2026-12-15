@@ -730,8 +730,38 @@ R4nkine has loaders for these formats:
 | Open Inventor | `.iv` | `loadInventor` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
+| Aircraft files of the SGI flight demos | `.ad` | `loadAircraft` |
+| Config files of perfly (a scene) | `.perfly` | `loadPerfly` |
 
 Other formats use Assimp. Build with the option `R4_WITH_ASSIMP` to read them. Examples are FBX, COLLADA, 3DS, PLY and STL.
+
+A config file of perfly (`.perfly`) is a scene. It has one command on each line; `#` starts a comment, and a name with spaces is in quotes. `loadPerfly` reads these commands:
+
+| Command | In the model |
+| --- | --- |
+| `cmdline model` | A model of the scene. The models are at the root, as perfly loads them. Their units are the units of the positions. |
+| `cmdline -p x,y,z -e h,p,r` | The view of the start (`View::start`): its position, its heading and its pitch |
+| `cmdline -d` | The view of the start is on the ground (`View::walk`); `-f`: it flies |
+| `cmdline -F dirs` | Search paths, from the folder of the config (`.` is that folder). `loadPerfly` adds them to the search paths. |
+| `loc "Name" x y z h p r` | A place of the menu Reposition of perfly: a view (`Model::views`) |
+| `vehicle "Name" model path [x y z [h p r [scale]]]` | A model that moves on a path of perfly without end: a route (`Model::routes`) with the speed of its path (`Route::pathSpeed`, `Route::acceleration`). The numbers put the model in the standard orientation of a vehicle of perfly (X forward, Z up). |
+| `tetherview "Name" [x y z [h p r]]` | A view tied to a vehicle (`Model::tethers`): the eye at x y z in the frame of the vehicle (Y forward, Z up), turned by h p r from the way it goes |
+
+The other options of `cmdline` (`-E`, `-l`, `-g`, `-N`, `-L`...) are read and not used. A path with a speed below 0 (`speed -5 1000`) goes backward, the vehicle turned to the way it goes. `loadPerflyPath` and `parsePerflyPath` read a path of perfly (`.path`); `render::CameraPath::load` uses them.
+
+An aircraft file of the SGI flight demos (`.ad`) is a model. It has one command on each line. Its positions are in the units of the model, in the frame of the model: X forward, Y right, Z down. `loadAircraft` reads these commands:
+
+| Command | In the model |
+| --- | --- |
+| `MODELFILE f14/f14.flt` | The model, from the folder of the file or on the search paths |
+| `SWING node x y z ...` | A wing: the DOF node `node` is modeled about its joint; the loader moves it to x y z |
+| `PITCHROLL node x y z ...` | An elevator: the same |
+| `WHEEL node x y z ...` | A leg of the gear: the same |
+| `HARDPOINT x y z KIND model` | A store (`LRMISSILE missiles/phoenix.flt`): the model at x y z under the root of the aircraft |
+
+The loader turns the model from Z down to Z up. The parts stay at rest: the loader does not use the numbers after the joint (the limits of the parts). The other commands (`DATA`, `WINGTIP`, `ENGINE`) are read and not used. If a store model is not found, the loader prints a message and gives the aircraft without it.
+
+`appendModel` copies a model under a node of another model. The two loaders use it.
 
 An OBJ file without a `.mtl` can name its materials with these conventions. A `.mtl` always has priority.
 
@@ -1542,34 +1572,10 @@ These options are available:
 | `-tether NAME` | Ties the eye to the model NAME of the traffic at the start |
 | `-tetherview NAME` | Uses the tether view NAME (`-tetherview "From Above"`) |
 | `file.path` | A path of the eye of perfly over the file before it on the command line (`r4fly town.pfb tour.path`). The key `t` or the panel **Camera** flies the tour. |
-| `file.perfly` | A config file of perfly (`r4fly data/town.perfly`): a scene and its demo. Refer to the section below. |
-| `file.ad` | An aircraft file of the SGI flight demos (`r4fly f14.ad`): its model with its moving parts in place. Refer to the section below. |
+| `file.perfly` | A config file of perfly (`r4fly data/town.perfly`): a scene and its demo. Refer to chapter 7.3. |
+| `file.ad` | An aircraft file of the SGI flight demos (`r4fly f14.ad`): its model with its moving parts in place. Refer to chapter 7.3. |
 
-A config file of perfly (`.perfly`) has one command on each line; `#` starts a comment, and a name with spaces is in quotes. r4fly reads these commands:
-
-| Command | Effect in r4fly |
-| --- | --- |
-| `cmdline -p x,y,z -e h,p,r` | The start position and angles, in the units of the first model |
-| `cmdline -d` | The start in WALK (drive), on the ground; `-f`: in FLY |
-| `cmdline -F dirs` | Search paths, from the folder of the config (`.` is that folder) |
-| `cmdline model` | A model to load (the first one holds the positions) |
-| `loc "Name" x y z h p r` | A place of the menu Reposition of perfly: a button of the saved views |
-| `vehicle "Name" model path [x y z [h p r [scale]]]` | A model that moves on a path of perfly without end: the traffic. The numbers put the model in the standard orientation of a vehicle of perfly (X forward, Z up) |
-| `tetherview "Name" [x y z [h p r]]` | A view tied to a vehicle: the eye at x y z in the frame of the vehicle (Y forward, Z up), turned by h p r from the way it goes |
-
-The other options of `cmdline` (`-E`, `-l`, `-g`, `-N`, `-L`...) are read and not used. In the panel **Camera**, the menu **Tether** ties the eye to a vehicle, and the menu **Tether View** selects a tether view. Without tether views, the eye is behind the vehicle. A path with a speed below 0 (`speed -5 1000`) goes backward, the vehicle turned to the way it goes.
-
-An aircraft file of the SGI flight demos (`.ad`) has one command on each line. Its positions are in the units of the model, in the frame of the model: X forward, Y right, Z down. r4fly reads these commands:
-
-| Command | Effect in r4fly |
-| --- | --- |
-| `MODELFILE f14/f14.flt` | The model, from the folder of the file or on the search paths |
-| `SWING node x y z ...` | A wing: the DOF node `node` is modeled about its joint; r4fly moves it to x y z |
-| `PITCHROLL node x y z ...` | An elevator: the same |
-| `WHEEL node x y z ...` | A leg of the gear: the same |
-| `HARDPOINT x y z KIND model` | A store (`LRMISSILE missiles/phoenix.flt`): the model at x y z under the aircraft |
-
-r4fly turns the model from Z down to Z up. The parts stay at rest: r4fly does not use the numbers after the joint (the limits of the parts). The other commands (`DATA`, `WINGTIP`, `ENGINE`) are read and not used. If a store model is not found, r4fly prints a message and shows the aircraft without it.
+A config file of perfly (`.perfly`) and an aircraft file (`.ad`) are models. Chapter 7.3 gives their commands. In the panel **Camera**, the menu **Tether** ties the eye to a vehicle, and the menu **Tether View** selects a tether view. Without tether views, the eye is behind the vehicle. The view of the start (`-p`, `-e`) is the first view of r4fly, in WALK with `-d`.
 
 ### 15.4 Panels
 

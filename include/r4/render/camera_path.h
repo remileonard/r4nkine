@@ -1,11 +1,6 @@
 // r4/render/camera_path.h - a path of the eye, as the paths of perfly (perfly -A town.flt,tour.path,Tour; the pfuPath of libpfutil).
-// The text, a command on each line, # for a comment:
-//   speed V A                      the speed V (units a second; below 0 backward along the path), reached with the
-//                                  acceleration A (units a second squared)
-//   line x0 y0 z0 x1 y1 z1         a straight line
-//   fillet R                       an arc of radius R between the line before and the line after, tangent to the two
-//   close                          the path loops: the end goes back to the start
-// The arcs become short lines. sample() gives the point and the direction at a distance along the path; advance() moves along it
+// load and parse read the text of a path of perfly (r4/assets/model.h, assets::PerflyPath: speed, line, fillet, close); the arcs
+// become short lines. sample() gives the point and the direction at a distance along the path; advance() moves along it
 // at the speed of the path. A path can also be made of waypoints (setWaypoints: the routes of the SGI demos), each with its speed,
 // its pitch and its roll, interpolated between them (at()).
 #pragma once
@@ -15,6 +10,10 @@
 #include <string>
 #include <vector>
 
+namespace r4::assets {
+struct PerflyPath;
+}
+
 namespace r4::render {
 
 class CameraPath {
@@ -22,6 +21,8 @@ public:
     // false, and the reason in error, for a file that cannot be read or a line that is not understood
     bool load(const std::string &path, std::string *error = nullptr);
     bool parse(const std::string &text, std::string *error = nullptr);
+    // a polyline (closed: the end goes back to the start), at the speed of the path
+    void setPoints(const std::vector<Vec3> &points, bool closed);
 
     struct Waypoint {
         Vec3 position;
@@ -76,7 +77,7 @@ private:
     // the segment of s and the fraction in it; s wrapped or clamped
     void locate(float &s, size_t &i, float &f) const;
     bool closed_ = false;
-    void build(const std::vector<std::pair<Vec3, Vec3>> &lines, const std::vector<float> &fillets);
+    void set(const assets::PerflyPath &p);
 };
 
 } // namespace r4::render
