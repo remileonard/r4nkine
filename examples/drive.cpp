@@ -6,7 +6,7 @@
 //   - the camera, the instruments and the panel;
 //   - CULL and DRAW: renderer.render.
 // Usage: drive [circuit.flt or .cflt]. With the circuit of Macau of the SGI demos (Macau/macau.cflt), the car is
-// Macau/models/car2.flt; without a file, a ring of walls made in code and a box car.
+// Macau/models/car2.flt, and the back faces of Macau are drawn; without a file, a ring of walls made in code and a box car.
 // The car: a rigid body on 4 wheels. Each wheel casts a ray down (its suspension: a spring and a damper), its tire pushes along
 // and across the ground (grip in a circle, the slip angle across), the rear wheels drive, the four brake; the air drags and
 // pushes down. Segments around the body find the walls: the car is pushed out and bounces. The decor that a car goes through
@@ -902,6 +902,15 @@ bool loadCircuit(r4::render::Renderer &renderer, const std::string &file, r4::sc
     if (!circuit) {
         std::fprintf(stderr, "drive: %s\n", error.c_str());
         return false;
+    }
+    // Macau: its barriers have one side; in a turn, the eye sees the back of the ones beyond the turn. Draw the back faces
+    // (as the key B of cperfly_drive).
+    std::string name = file.substr(file.find_last_of("/\\") + 1);
+    std::transform(name.begin(), name.end(), name.begin(), ::tolower);
+    if (name == "macau.cflt") {
+        for (r4::assets::Material &m : circuit->materials) {
+            m.doubleSided = true;
+        }
     }
     world.addChild(renderer.upload(*circuit));
     for (const r4::assets::Route &r : circuit->routes) {
