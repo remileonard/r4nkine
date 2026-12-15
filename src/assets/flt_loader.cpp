@@ -466,7 +466,11 @@ struct File {
             mat.alphaCutoff = 0.5f;
         }
         if (b.transp) {
+            // as the loaders of Performer (PFTR_FAST and an alpha function GREATER 0): the blend writes the depth, the texels of
+            // alpha 0 are dropped; a far face drawn after a near one does not paint over it
             mat.alpha = AlphaMode::BLEND;
+            mat.blendDepthWrite = true;
+            mat.alphaTest = 0.5f / 255;
         }
         int index = (int)model.materials.size();
         model.materials.push_back(mat);
