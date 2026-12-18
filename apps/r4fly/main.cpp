@@ -22,8 +22,10 @@
 // views (the eyepoints) are in the Camera panel.
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
 //     -hrtf            with -sound: the HRTF of OpenAL Soft, for headphones
+//     -unit M          the meters of a unit of the files after it, for the formats without a unit (OBJ, Inventor, pfb, ...;
+//                      default 1); OpenFlight gives its units, glTF is in meters
 //
-// The files are loaded side by side under one root. The view: the standard viewer (r4/render/viewer.h), INSPECT, WALK or FLY.
+// The world is in meters, at its true size: the first file where it is, the others side by side on its right. The view: the standard viewer (r4/render/viewer.h), INSPECT, WALK or FLY.
 // Mouse and trackpad: left drag turns, Shift + left drag or the right button pans, Ctrl + left drag, the wheel or two fingers
 // dolly, a double click goes to the point, a click selects the node under the pointer (ISECT), in the empty space deselects.
 // Keys: F1 the GUI, m the next mode (Inspect, Walk, Fly), r or h reset, t the tour, v the headset on or off, Esc quit; in INSPECT: w wireframe,
@@ -82,7 +84,7 @@ constexpr int kCoreMinor = 3;
 
 void usage() {
     std::fprintf(stderr, "usage: r4fly [-size WxH] [-wire] [-shadows] [-core] [-scale S] [-post LIST] [-nogui] [-frames N] [-snap file.ppm] [-stats] [-view H,P,Z] "
-                         "[-state MASK] [-F dirs] [-tour NAME] [-board] [-saved N] [-tether NAME] [-tetherview NAME] [-vr] [-sound file.wav] [-hrtf] file ...\n");
+                         "[-state MASK] [-F dirs] [-tour NAME] [-board] [-saved N] [-tether NAME] [-tetherview NAME] [-vr] [-sound file.wav] [-hrtf] [-unit M] file ...\n");
     std::exit(1);
 }
 
@@ -425,6 +427,8 @@ int main(int argc, char **argv) {
     std::string soundFile;
     bool hrtf = false;
     std::vector<std::string> files;
+    std::vector<float> fileUnits; // the meters of a unit of each file (-unit)
+    float unit = 1;
     // the view of the start of the first file that has one
     bool hasStart = false;
     SavedView start;
@@ -486,10 +490,16 @@ int main(int argc, char **argv) {
             hrtf = true;
         } else if (a == "-stats") {
             app.printStats = true;
+        } else if (a == "-unit" && i + 1 < argc) {
+            unit = (float)std::atof(argv[++i]);
+            if (unit <= 0) {
+                usage();
+            }
         } else if (!a.empty() && a[0] == '-') {
             usage();
         } else {
             files.push_back(a);
+            fileUnits.push_back(unit);
         }
     }
     if (files.empty()) {
@@ -556,7 +566,8 @@ int main(int argc, char **argv) {
     float x = 0;
     // a .path goes over the file before it, or over the first one
     std::vector<std::pair<std::string, int>> pathFiles;
-    for (const std::string &f : files) {
+    for (size_t fi = 0; fi < files.size(); fi++) {
+        const std::string &f = files[fi];
         if (f.size() > 5 && f.compare(f.size() - 5, 5, ".path") == 0) {
             pathFiles.push_back({f, (int)app.files.size() - 1});
             continue;
@@ -602,11 +613,12 @@ int main(int argc, char **argv) {
         auto place = scene::make<scene::Group>();
         place->setName(f);
         if (!s.empty()) {
-            float k = 1.0f / std::max(s.radius, 1e-6f);
-            place->setMatrix(translate({x + 1, 0, 0}) * scale({k, k, k}) * translate(-s.center));
-            if (app.files.empty()) {
-                app.meter = k;
-            }
+            // in meters, at their true size: the first file where it is, the others side by side on its right
+            const float u = fileUnits[fi];
+            const float r = s.radius * u;
+            const Vec3 at = app.files.empty() ? s.center * u : Vec3(x + r, 0, 0);
+            place->setMatrix(translate(at) * scale({u, u, u}) * translate(-s.center));
+            x = at.x + 1.2f * r;
         }
         place->addChild(node);
         app.models->addChild(place);
@@ -685,7 +697,6 @@ int main(int argc, char **argv) {
         if (!model->tethers.empty()) {
             app.tetherViews = model->tethers;
         }
-        x += 2.2f;
         app.files.push_back(std::move(lf));
     }
 

@@ -1523,7 +1523,7 @@ r4fly -F pftown:pftexture:pfmodel pftown/town.flt
 
 ### 15.2 Mouse and keys
 
-The view is the standard viewer (section 13). It starts in `INSPECT`. The panel **Camera** or the key `m` selects `WALK` or `FLY`. In `WALK` and `FLY`, the eye height, the speed and the body are in meters of the first file: r4fly scales each file to a radius of 1, and takes its units as meters.
+The view is the standard viewer (section 13). It starts in `INSPECT`. The panel **Camera** or the key `m` selects `WALK` or `FLY`. The world is in meters, at its true size. The first file stays where it is; the other files are put side by side on its right, without a change of scale. In `WALK` and `FLY`, the eye height (1.7 m), the speed (4 m/s) and the body are in meters, and so are the scale of virtual reality and the reach of the shadows (at most 200 m). OpenFlight files give their units, and the loader converts them to meters. glTF files are in meters. For a format without a unit (OBJ, Inventor, pfb...), `-unit M` gives the meters of one unit.
 
 | Input | Action |
 | --- | --- |
@@ -1562,6 +1562,7 @@ These options are available:
 | `-stats` | Shows the statistics |
 | `-view` | Sets the start view |
 | `-state` | Sets the state mask of the models |
+| `-unit M` | Sets the meters of one unit of the files after it, for the formats without a unit (default 1) |
 | `-frames N` | Stops after N frames |
 | `-snap file` | Saves one frame to a file |
 | `-core` | Asks for a core OpenGL context |

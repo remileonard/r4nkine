@@ -161,8 +161,9 @@ void settingsPanel(App &app, ui::Context &g, float height) {
                 v.setDistance(distance);
             }
         } else {
-            g.slider("Speed", v.speed, radius * 0.001f, radius * 2, "%.3g", true);
-            g.slider("Eye Height", v.eyeHeight, radius * 0.001f, radius * 0.5f, "%.3g", true, v.mode() == Mode::WALK);
+            // in meters: a walk (4 m/s) and an eye (1.7 m) in the range, whatever the size of the scene
+            g.slider("Speed", v.speed, std::min(radius * 0.001f, 0.1f), std::max(radius * 2, 10.0f), "%.3g", true);
+            g.slider("Eye Height", v.eyeHeight, std::min(radius * 0.001f, 0.1f), std::max(radius * 0.5f, 3.0f), "%.3g", true, v.mode() == Mode::WALK);
         }
         g.toggle("Automatic Clip Planes", v.autoClip);
         g.slider("Near Clip", v.znear, radius * 1e-5f, radius * 10, "%.4g", true, !v.autoClip);

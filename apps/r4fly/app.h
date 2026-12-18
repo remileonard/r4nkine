@@ -28,7 +28,7 @@ struct LoadedFile {
     std::string path;
     std::shared_ptr<assets::Model> model;
     scene::NodePtr node;
-    scene::NodePtr place; // its parent: the file scaled to a radius of 1, beside the others
+    scene::NodePtr place; // its parent: the file in meters (-unit), beside the others
     size_t triangles = 0;
     size_t lines = 0;
     size_t points = 0;
@@ -119,9 +119,6 @@ struct App {
         viewer.setEye(v.eye);
         viewer.setAngles(v.heading, v.pitch, 0);
     }
-    // a meter of the first file (its units taken as meters) in the world, where each file has a radius of 1: the eye height, the
-    // speed and the body of WALK and FLY, and the scale of VR, in true meters
-    float meter = 1;
 
     std::shared_ptr<scene::Group> top;    // the models and the overlay
     std::shared_ptr<scene::Group> models; // what is shown
@@ -183,21 +180,21 @@ struct App {
     double lastFrameTime = 0;
     std::string snapRequest; // a capture without the GUI at the next frame
 
-    // INSPECT the models from the view of -view; the reach of the shadows about their size, at most 200 m (casters up to 2 km
-    // towards the light): a large scene (a town) brought to a radius of 1 keeps small texels, and a depth bias of a meter
+    // INSPECT the models from the view of -view; the body of WALK and FLY and the scale of VR in meters (the world is in meters);
+    // the reach of the shadows about the size of the models, at most 200 m (casters up to 2 km towards the light)
     void resetView() {
         viewer.world = models.get();
         viewer.frame(models->bounds(), viewH, viewP);
         viewer.setDistance(viewer.distance() / (viewZ > 0 ? viewZ : 1));
-        viewer.eyeHeight = 1.7f * meter;
-        viewer.stepHeight = 0.6f * meter;
-        viewer.bodyRadius = 0.4f * meter;
-        viewer.speed = 4 * meter;
-        viewer.vrScale = meter;
+        viewer.eyeHeight = 1.7f;
+        viewer.stepHeight = 0.6f;
+        viewer.bodyRadius = 0.4f;
+        viewer.speed = 4;
+        viewer.vrScale = 1;
         if (renderer) {
             const float r = viewer.scene().radius;
-            renderer->options().shadowDistance = std::min(r * 4, 200 * meter);
-            renderer->options().shadowCasterReach = std::min(r * 2, 2000 * meter);
+            renderer->options().shadowDistance = std::min(r * 4, 200.0f);
+            renderer->options().shadowCasterReach = std::min(r * 2, 2000.0f);
         }
     }
 };
