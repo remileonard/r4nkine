@@ -5,7 +5,7 @@
 //     runs one step of its physics, the callback of the group of the cars (CarContacts) pushes apart the cars that touch;
 //   - the camera, the instruments and the panel;
 //   - CULL and DRAW: renderer.render.
-// Usage: drive [-car car.flt] [circuit.flt or .cflt]. With the circuit of Macau of the SGI demos (Macau/macau.cflt), the car is
+// Usage: drive [-shadows] [-car car.flt] [circuit.flt or .cflt]. -shadows: the shadows of the sun (also in the panel). With the circuit of Macau of the SGI demos (Macau/macau.cflt), the car is
 // Macau/models/car2.flt, and the back faces of Macau are drawn. Without a file: the town of data/openflight (ville_with_sky.flt),
 // the cars on its ring road (ville_with_sky.path) with voiture.flt; without the town, a ring of walls made in code and a box car.
 // -car: the model of all the cars; its wheels (the node roues) and its bounds give the shape of the physics.
@@ -807,6 +807,7 @@ struct Options {
     bool showGui = true;
     bool showHud = true;
     bool others = true;
+    bool shadows = false; // the shadows of the sun (-shadows)
 };
 
 // the times of the last frames, for the panel
@@ -917,6 +918,7 @@ void drawPanel(example::Window &win, Options &options, Race &race, const Lap &la
     gui.toggle("Cockpit (C)", options.cockpit);
     gui.toggle("Instruments (H)", options.showHud);
     gui.toggle("The Other Cars", options.others);
+    gui.toggle("Shadows", options.shadows);
     gui.toggle("Traction Control", player.settings.tractionControl);
     gui.slider("Power (kW)", player.settings.power, 40, 400, "%.0f");
     gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
@@ -1166,6 +1168,14 @@ int main(int argc, char **argv) {
     viewer.fov = 55;
     r4::render::Camera camera;
     Options options;
+    for (int i = 1; i < argc; i++) {
+        if (std::string(argv[i]) == "-shadows") {
+            options.shadows = true;
+        }
+    }
+    // the shadows in meters: the map over 150 m of the view, the casters up to 1 km towards the sun
+    renderer.options().shadowDistance = 150;
+    renderer.options().shadowCasterReach = 1000;
     Stats stats;
     Pedals pedals;
     Lap lap;
@@ -1219,6 +1229,7 @@ int main(int argc, char **argv) {
         // ---- CULL and DRAW: the renderer
         const auto t1 = std::chrono::steady_clock::now();
         viewer.apply(camera, win.height > 0 ? (float)win.width / win.height : 1);
+        renderer.options().shadows = options.shadows;
         drawFrame(renderer, win, *root, camera, hasHud && options.showHud ? &hud : nullptr);
         if (options.showGui) {
             win.drawGui();
