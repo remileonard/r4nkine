@@ -183,7 +183,8 @@ struct App {
     double lastFrameTime = 0;
     std::string snapRequest; // a capture without the GUI at the next frame
 
-    // INSPECT the models from the view of -view, the reach of the shadows about their size
+    // INSPECT the models from the view of -view; the reach of the shadows about their size, at most 200 m (casters up to 2 km
+    // towards the light): a large scene (a town) brought to a radius of 1 keeps small texels, and a depth bias of a meter
     void resetView() {
         viewer.world = models.get();
         viewer.frame(models->bounds(), viewH, viewP);
@@ -195,8 +196,8 @@ struct App {
         viewer.vrScale = meter;
         if (renderer) {
             const float r = viewer.scene().radius;
-            renderer->options().shadowDistance = r * 4;
-            renderer->options().shadowCasterReach = r * 2;
+            renderer->options().shadowDistance = std::min(r * 4, 200 * meter);
+            renderer->options().shadowCasterReach = std::min(r * 2, 2000 * meter);
         }
     }
 };

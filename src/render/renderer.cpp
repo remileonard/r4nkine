@@ -1508,7 +1508,12 @@ bool Renderer::shadowView(const Camera &cam, Mat4 &lightViewProj, float &texel) 
     for (Vec3 p : corners) {
         r = std::max(r, length(p - center));
     }
-    r = std::ceil(r);
+    // r rounded up to a 16th of its power of two: it stays the same while the view turns (no shimmer), at any scale of the scene
+    if (r <= 0) {
+        return false;
+    }
+    float q = std::exp2(std::floor(std::log2(r)) - 4);
+    r = std::ceil(r / q) * q;
     int size = std::max(64, options_.shadowMapSize);
     texel = 2 * r / (float)size;
     Vec3 up = std::abs(dot(dir, axes::kUp)) > 0.99f ? axes::kForward : axes::kUp;
