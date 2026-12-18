@@ -955,7 +955,9 @@ struct File {
                     for (int k = 0; k < 16; k++) {
                         o[k] = bef(r + 4 + 4 * k);
                     }
-                    if (version < 13) {
+                    // up to version 13, the translations are in the integer steps of the vertices (the unit multiplier of the
+                    // header), as in the loader of Performer: the blimp of the town (version 13, 1/1000) was 12 km long
+                    if (version < 14) {
                         for (int k = 0; k < 3; k++) {
                             m[3][k] *= (float)unit;
                         }
