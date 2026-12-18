@@ -653,7 +653,7 @@ struct Builder {
     File &f;
     Model &model;
     std::string dir;
-    std::map<std::tuple<std::string, bool, bool>, int> images; // file, clamp s, clamp t
+    std::map<std::tuple<std::string, bool, bool>, int> images;  // file, clamp s, clamp t
     std::map<std::tuple<int, bool, bool, bool>, int> materials; // gstate, vcolors, lit, decal
     std::map<std::pair<int, bool>, int> meshes;                 // gset, decal
 
