@@ -5,8 +5,10 @@
 //     runs one step of its physics, the callback of the group of the cars (CarContacts) pushes apart the cars that touch;
 //   - the camera, the instruments and the panel;
 //   - CULL and DRAW: renderer.render.
-// Usage: drive [circuit.flt or .cflt]. With the circuit of Macau of the SGI demos (Macau/macau.cflt), the car is
-// Macau/models/car2.flt, and the back faces of Macau are drawn; without a file, a ring of walls made in code and a box car.
+// Usage: drive [-car car.flt] [circuit.flt or .cflt]. With the circuit of Macau of the SGI demos (Macau/macau.cflt), the car is
+// Macau/models/car2.flt, and the back faces of Macau are drawn. Without a file: the town of data/openflight (ville_with_sky.flt),
+// the cars on its ring road (ville_with_sky.path) with voiture.flt; without the town, a ring of walls made in code and a box car.
+// -car: the model of all the cars; its wheels (the node roues) and its bounds give the shape of the physics.
 // The car: a rigid body on 4 wheels. Each wheel casts a ray down (its suspension: a spring and a damper), its tire pushes along
 // and across the ground (grip in a circle, the slip angle across), the rear wheels drive, the four brake; the air drags and
 // pushes down. Segments around the body find the walls: the car is pushed out and bounces. The decor that a car goes through
@@ -72,6 +74,17 @@ struct Wheel {
     bool contact = false;
 };
 
+// the shape of a car for the physics, in its model (on the ground at z 0, the nose to +Y). The default: the F3 of Macau (car2).
+struct CarShape {
+    Vec3 wheels[4] = {{-0.58f, 0.98f, 0.25f}, {0.58f, 0.98f, 0.25f}, {-0.67f, -0.97f, 0.25f}, {0.67f, -0.97f, 0.25f}}; // the centers: FL FR RL RR
+    float wheelRadius = 0.21f;
+    float centerOfMass = 0.3f;   // its height
+    Vec3 size{1.6f, 3.1f, 0.6f}; // the box of the inertia
+    float front = 1.7f;          // the body, for the walls and the other cars: its nose, its tail, its half width
+    float rear = 1.45f;
+    float halfWidth = 0.85f;
+};
+
 struct Car {
     Vec3 position{0.0f}; // the center of mass
     Mat3 rotation{1.0f}; // columns: right, forward, up
@@ -82,6 +95,7 @@ struct Car {
     Vec3 centerOfMass{0, 0, 0.3f}; // in the model (its origin on the ground)
     Mat3 inverseInertia{1.0f};     // in the car
     Wheel wheels[4];
+    CarShape shape;
     int queries = 0;  // ISECT queries of the last step
     int contacts = 0; // walls touched in the last step
 
@@ -105,24 +119,72 @@ struct Car {
     }
 };
 
-// the box of the inertia of a car, m
-const Vec3 kBodySize{1.6f, 3.1f, 0.6f};
-
 // a box of this size and mass: its inertia, inverted
 Mat3 inverseBoxInertia(float mass, Vec3 size) {
     const Vec3 s2 = size * size;
     return Mat3(Vec3(12 / (mass * (s2.y + s2.z)), 0, 0), Vec3(0, 12 / (mass * (s2.x + s2.z)), 0), Vec3(0, 0, 12 / (mass * (s2.x + s2.y))));
 }
 
-// the wheels of an F3 (car2 of Macau): the front axle at y 0.98, the rear at -0.97, the centers 0.25 above the ground
+// the wheels and the body of the shape of the car
 void setupCar(Car &car, const Settings &set) {
-    car.inverseInertia = inverseBoxInertia(set.mass, kBodySize);
-    const float z = 0.25f - car.centerOfMass.z;
-    const Vec3 at[4] = {{-0.58f, 0.98f, z}, {0.58f, 0.98f, z}, {-0.67f, -0.97f, z}, {0.67f, -0.97f, z}};
+    const CarShape &sh = car.shape;
+    car.centerOfMass = {0, 0, sh.centerOfMass};
+    car.inverseInertia = inverseBoxInertia(set.mass, sh.size);
     for (int i = 0; i < 4; i++) {
-        car.wheels[i].center = at[i];
+        car.wheels[i].center = sh.wheels[i] - car.centerOfMass;
+        car.wheels[i].radius = sh.wheelRadius;
         car.wheels[i].front = i < 2;
     }
+}
+
+// the shape of a car model: its wheels in the node "roues" (the four in one: a group of vertices in each corner), its body in
+// its bounds; the default shape when the model has no such node
+CarShape shapeOf(const r4::assets::Model &model) {
+    CarShape sh;
+    Vec3 lo(1e30f), hi(-1e30f);
+    Vec3 wlo[4], whi[4];
+    for (int i = 0; i < 4; i++) {
+        wlo[i] = Vec3(1e30f);
+        whi[i] = Vec3(-1e30f);
+    }
+    bool wheels = false;
+    // the nodes with their matrices in the model: the root first, each child after its parent
+    std::vector<std::pair<int, Mat4>> stack = {{0, Mat4(1.0f)}};
+    while (!stack.empty()) {
+        const int n = stack.back().first;
+        const Mat4 m = stack.back().second * model.nodes[n].local;
+        stack.pop_back();
+        const bool isWheel = model.nodes[n].name == "roues";
+        for (int mi : model.nodes[n].meshes) {
+            for (const r4::assets::Vertex &v : model.meshes[mi].vertices) {
+                const Vec3 p = r4::transformPoint(m, v.position);
+                lo = glm::min(lo, p);
+                hi = glm::max(hi, p);
+                if (isWheel) {
+                    const int k = (p.y > 0 ? 0 : 2) + (p.x > 0 ? 1 : 0);
+                    wlo[k] = glm::min(wlo[k], p);
+                    whi[k] = glm::max(whi[k], p);
+                    wheels = true;
+                }
+            }
+        }
+        for (int c : model.nodes[n].children) {
+            stack.push_back({c, m});
+        }
+    }
+    if (!wheels || lo.x > hi.x) {
+        return sh;
+    }
+    for (int i = 0; i < 4; i++) {
+        sh.wheels[i] = (wlo[i] + whi[i]) * 0.5f;
+    }
+    sh.wheelRadius = (whi[0].z - wlo[0].z) * 0.5f;
+    sh.size = hi - lo;
+    sh.centerOfMass = std::max(sh.wheels[0].z + 0.05f, 0.35f * hi.z);
+    sh.front = hi.y;
+    sh.rear = -lo.y;
+    sh.halfWidth = std::max(hi.x, -lo.x);
+    return sh;
 }
 
 // the car on the point, turned to the direction, on the ground under it (an ISECT ray down)
@@ -249,7 +311,8 @@ void stepCar(Car &car, r4::scene::Node &world, const Controls &in, const Setting
     // the walls: segments from inside the body to its edge, 0.2 m above the ground
     car.contacts = 0;
     const float z = 0.2f - car.centerOfMass.z;
-    const Vec3 edges[8] = {{0, 1.7f, z}, {-0.75f, 1.4f, z}, {0.75f, 1.4f, z}, {-0.85f, 0, z}, {0.85f, 0, z}, {-0.8f, -1.3f, z}, {0.8f, -1.3f, z}, {0, -1.45f, z}};
+    const float nose = car.shape.front, tail = car.shape.rear, hw = car.shape.halfWidth;
+    const Vec3 edges[8] = {{0, nose, z}, {-0.88f * hw, 0.82f * nose, z}, {0.88f * hw, 0.82f * nose, z}, {-hw, 0, z}, {hw, 0, z}, {-0.94f * hw, -0.9f * tail, z}, {0.94f * hw, -0.9f * tail, z}, {0, -tail, z}};
     for (const Vec3 &e : edges) {
         const Vec3 inner = car.position + car.rotation * Vec3(0, e.y * 0.3f, z);
         const Vec3 outer = car.position + car.rotation * e;
@@ -328,7 +391,8 @@ struct Pilot {
         const r4::render::CameraPath::Sample at = path.at(s + ahead);
         const Vec3 d = at.point + glm::cross(Vec2d(at.direction), Vec3(0, 0, 1)) * lane - car.position;
         const float x = glm::dot(d, car.right());
-        const float angle = std::atan2(2 * 1.95f * x, ahead * ahead); // the wheelbase: 1.95 m
+        const float wheelbase = car.shape.wheels[0].y - car.shape.wheels[2].y;
+        const float angle = std::atan2(2 * wheelbase * x, ahead * ahead);
         Controls c;
         c.steer = std::clamp(-angle / set.maxSteer * (1 + v / 25), -1.0f, 1.0f);
         // the speed: what the turns ahead allow (1 g across), braking at 1 g to them; the speed of the route
@@ -456,20 +520,24 @@ struct Racer {
     }
 };
 
-// two cars that touch: each is two circles (its front and its rear) of 0.8 m on the ground; they are pushed apart and bounce
+// two cars that touch: each is two circles (its front and its rear) of its half width on the ground; they are pushed apart and
+// bounce
 void collideCars(Car &a, Car &b, float massA, float massB) {
-    for (float ya : {0.8f, -0.8f}) {
-        for (float yb : {0.8f, -0.8f}) {
+    const float ra = a.shape.halfWidth, rb = b.shape.halfWidth;
+    const float fa = std::max(a.shape.front - ra, 0.1f), fb = std::max(b.shape.front - rb, 0.1f);
+    const float ta = std::max(a.shape.rear - ra, 0.1f), tb = std::max(b.shape.rear - rb, 0.1f);
+    for (float ya : {fa, -ta}) {
+        for (float yb : {fb, -tb}) {
             const Vec3 ca = a.position + a.forward() * ya;
             const Vec3 cb = b.position + b.forward() * yb;
             Vec3 d = cb - ca;
             d.z = 0;
             const float dist = glm::length(d);
-            if (dist >= 1.6f || dist < 1e-4f) {
+            if (dist >= ra + rb || dist < 1e-4f) {
                 continue;
             }
             const Vec3 n = d / dist;
-            const float push = (1.6f - dist) / (massA + massB);
+            const float push = (ra + rb - dist) / (massA + massB);
             a.position -= n * (push * massB);
             b.position += n * (push * massA);
             const float vn = glm::dot(b.velocity - a.velocity, n);
@@ -854,7 +922,7 @@ void drawPanel(example::Window &win, Options &options, Race &race, const Lap &la
     gui.slider("Grip", player.settings.grip, 0.5f, 2.5f, "%.2f");
     gui.slider("Downforce (Cl A)", player.settings.downforceArea, 0, 5, "%.1f");
     if (gui.slider("Mass (kg)", player.settings.mass, 300, 1500, "%.0f")) {
-        player.body.inverseInertia = inverseBoxInertia(player.settings.mass, kBodySize);
+        player.body.inverseInertia = inverseBoxInertia(player.settings.mass, player.body.shape.size);
     }
     gui.slider("Suspension (N/m)", player.settings.spring, 10000, 100000, "%.0f");
     gui.slider("Steering (rad)", player.settings.maxSteer, 0.1f, 0.6f, "%.2f");
@@ -883,10 +951,10 @@ void drawFrame(r4::render::Renderer &renderer, example::Window &win, r4::scene::
     }
 }
 
-// the first argument that is not an option (-frames N)
+// the first argument that is not an option (-frames N, -car file)
 std::string fileArgument(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
-        if (std::string(argv[i]) == "-frames") {
+        if (std::string(argv[i]) == "-frames" || std::string(argv[i]) == "-car") {
             i++;
         } else if (argv[i][0] != '-') {
             return argv[i];
@@ -895,8 +963,44 @@ std::string fileArgument(int argc, char **argv) {
     return {};
 }
 
-// the circuit of the file and its route (the host route of its *PF comments), else the ring; models: the folder of the cars
-// and of the instruments
+// the value of an option, else empty
+std::string optionArgument(int argc, char **argv, const char *option) {
+    for (int i = 1; i + 1 < argc; i++) {
+        if (std::string(argv[i]) == option) {
+            return argv[i + 1];
+        }
+    }
+    return {};
+}
+
+bool fileExists(const std::string &path) {
+    if (FILE *f = std::fopen(path.c_str(), "rb")) {
+        std::fclose(f);
+        return true;
+    }
+    return false;
+}
+
+// the town of data/openflight (ville_with_sky.flt), from the current folder or the folder of the program; empty if not found
+std::string findTown() {
+    std::string base;
+    if (char *b = SDL_GetBasePath()) {
+        base = b;
+        SDL_free(b);
+    }
+    const char *tries[] = {"data/openflight/", "samples/openflight/", "../data/openflight/", "../../data/openflight/"};
+    for (const std::string &dir : {std::string(), base}) {
+        for (const char *t : tries) {
+            if (fileExists(dir + t + "ville_with_sky.flt")) {
+                return dir + t + "ville_with_sky.flt";
+            }
+        }
+    }
+    return {};
+}
+
+// the circuit of the file and its route (the host route of its *PF comments, else the path of perfly beside it: circuit.path),
+// else the ring; models: the folder of the cars and of the instruments
 bool loadCircuit(r4::render::Renderer &renderer, const std::string &file, r4::scene::Group &world, r4::render::CameraPath &route, std::string &models) {
     if (file.empty()) {
         Pilot ring;
@@ -930,14 +1034,20 @@ bool loadCircuit(r4::render::Renderer &renderer, const std::string &file, r4::sc
             break;
         }
     }
+    const size_t dot = file.find_last_of('.');
+    const std::string pathFile = (dot == std::string::npos ? file : file.substr(0, dot)) + ".path";
+    if (route.empty() && fileExists(pathFile) && !route.load(pathFile, &error)) {
+        std::fprintf(stderr, "drive: %s\n", error.c_str());
+    }
     const size_t slash = file.find_last_of("/\\");
     models = (slash == std::string::npos ? "" : file.substr(0, slash + 1)) + "models/";
     return true;
 }
 
 // the player (car2 of Macau) at the back of the grid, the others (car3, car4) ahead of it, in two lanes; each its own copy of
-// its model, so that its wheels spin on their own. Each car is a node under cars, with its APP callback.
-void makeRacers(r4::render::Renderer &renderer, Race &race, r4::scene::Group &cars, const r4::render::CameraPath &route, const std::string &models) {
+// its model, so that its wheels spin on their own. With carFile, all of them are this model (its body in their colors) and
+// take its shape. Each car is a node under cars, with its APP callback.
+void makeRacers(r4::render::Renderer &renderer, Race &race, r4::scene::Group &cars, const r4::render::CameraPath &route, const std::string &models, const std::string &carFile) {
     const char *carFiles[5] = {"car2.flt", "car3.flt", "car4.flt", "car3.flt", "car4.flt"};
     const Vec4 colors[5] = {{0.15f, 0.3f, 0.85f, 1}, {0.85f, 0.2f, 0.15f, 1}, {0.95f, 0.8f, 0.1f, 1}, {0.2f, 0.7f, 0.3f, 1}, {0.9f, 0.9f, 0.9f, 1}};
     race.racers.resize(5);
@@ -945,7 +1055,26 @@ void makeRacers(r4::render::Renderer &renderer, Race &race, r4::scene::Group &ca
         Racer &rc = race.racers[i];
         r4::scene::NodePtr car;
         std::string error;
-        if (!models.empty()) {
+        if (!carFile.empty()) {
+            if (auto m = r4::assets::loadModel(carFile, &error)) {
+                // the body (the node caisse, the roof shares its material) in the color of the car
+                for (const r4::assets::Node &n : m->nodes) {
+                    if (n.name == "caisse") {
+                        for (int mi : n.meshes) {
+                            const int mat = m->meshes[mi].material;
+                            if (mat >= 0 && mat < (int)m->materials.size()) {
+                                m->materials[mat].diffuse = colors[i];
+                            }
+                        }
+                    }
+                }
+                rc.body.shape = shapeOf(*m);
+                car = renderer.upload(*m);
+            } else {
+                std::fprintf(stderr, "drive: %s\n", error.c_str());
+            }
+        }
+        if (!car && !models.empty()) {
             if (auto m = r4::assets::loadModel(models + carFiles[i], &error)) {
                 car = renderer.upload(*m);
                 rc.frontWheels = car->findChild("g15");
@@ -1006,7 +1135,17 @@ int main(int argc, char **argv) {
 
     r4::render::CameraPath route;
     std::string models;
-    if (!loadCircuit(renderer, fileArgument(argc, argv), *world, route, models)) {
+    // without a circuit: the town of data/openflight and its car, else the ring
+    std::string circuit = fileArgument(argc, argv);
+    std::string carFile = optionArgument(argc, argv, "-car");
+    if (circuit.empty()) {
+        circuit = findTown();
+        const std::string voiture = circuit.substr(0, circuit.find_last_of("/\\") + 1) + "voiture.flt";
+        if (!circuit.empty() && carFile.empty() && fileExists(voiture)) {
+            carFile = voiture;
+        }
+    }
+    if (!loadCircuit(renderer, circuit, *world, route, models)) {
         return 1;
     }
     if (route.empty()) {
@@ -1015,7 +1154,7 @@ int main(int argc, char **argv) {
     }
     Race race;
     race.world = world.get();
-    makeRacers(renderer, race, *cars, route, models);
+    makeRacers(renderer, race, *cars, route, models, carFile);
     const Racer &player = race.racers[0];
 
     Hud hud;

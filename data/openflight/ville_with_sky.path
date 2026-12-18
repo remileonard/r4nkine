@@ -1,0 +1,20 @@
+# ville_with_sky.flt: the ring road, an octagon about the town (the axis of a road of 9.7 m), counterclockwise seen from above.
+# The route of the cars of drive. A fillet of 30 m in each corner keeps them on the road (2.5 m inside the corner at most).
+speed 20 3
+line 161.7 -67.0 0.2 161.7 67.0 0.2
+fillet 30
+line 161.7 67.0 0.2 67.0 161.7 0.2
+fillet 30
+line 67.0 161.7 0.2 -67.0 161.7 0.2
+fillet 30
+line -67.0 161.7 0.2 -161.7 67.0 0.2
+fillet 30
+line -161.7 67.0 0.2 -161.7 -67.0 0.2
+fillet 30
+line -161.7 -67.0 0.2 -67.0 -161.7 0.2
+fillet 30
+line -67.0 -161.7 0.2 67.0 -161.7 0.2
+fillet 30
+line 67.0 -161.7 0.2 161.7 -67.0 0.2
+fillet 30
+close
