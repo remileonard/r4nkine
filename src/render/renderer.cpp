@@ -1259,7 +1259,9 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
         RenderStats keep = stats_;
         cull(root, Mat4(1.0f), true, Frustum::fromMatrix(lightViewProj), false, cam.mask & options_.shadowMask, cullEye_);
         stats_ = keep;
-        // a mesh whose box holds all the area of the shadows (a sky, a dome) is around everything: its shadow would cover it all
+        // a mesh whose box covers all the area of the shadows across (X and Y) and rises above it (a sky box, a dome, a lid over
+        // the scene) is around everything: its shadow would cover it all. Its sides can go down to the ground or under it (the sky
+        // of Macau). A terrain of one mesh stays under the top of the area: it keeps its shadows.
         const Sphere area = shadowArea_;
         auto surrounds = [&area](const DrawItem &it) {
             const Box &b = it.mesh->box;
@@ -1270,8 +1272,9 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
             for (int k = 0; k < 8; k++) {
                 w.extend(transformPoint(it.world, {k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z}));
             }
-            const Vec3 r(area.radius);
-            return all(lessThanEqual(w.min, area.center - r)) && all(greaterThanEqual(w.max, area.center + r));
+            const Vec3 lo = area.center - Vec3(area.radius);
+            const Vec3 hi = area.center + Vec3(area.radius);
+            return w.min.x <= lo.x && w.min.y <= lo.y && w.max.x >= hi.x && w.max.y >= hi.y && w.max.z >= hi.z;
         };
         // a mesh that faces inward and is as large as the scene (half its radius or more): a sky dome, even seen from outside.
         // The rooms face inward too, but they are small in the scene: they keep their shadows.
