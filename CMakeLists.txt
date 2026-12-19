@@ -15,6 +15,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# MinGW: the printf family of the C standard (%zu), not the one of msvcrt
+if(MINGW)
+    add_compile_definitions(__USE_MINGW_ANSI_STDIO=1)
+endif()
+
 option(R4_BUILD_APPS "Build r4fly (needs SDL2)" ON)
 option(R4_BUILD_EXAMPLES "Build the examples (with R4_BUILD_APPS)" ON)
 option(R4_BUILD_TESTS "Build the tests" ON)
@@ -44,15 +49,20 @@ add_library(r4nkine
     src/assets/pfb_loader.cpp
     src/assets/dwb_loader.cpp
     src/assets/gset_loader.cpp
+    src/assets/sv_loader.cpp
+    src/assets/iv_loader.cpp
     src/assets/flt_loader.cpp
+    src/assets/perfly_loader.cpp
     src/assets/image_stb.cpp
     src/assets/upscale.cpp
     src/assets/gltf_loader.cpp
     src/assets/assimp_loader.cpp
     src/scene/node.cpp
     src/scene/isect.cpp
+    src/scene/fixed_step.cpp
     src/render/renderer.cpp
     src/render/viewer.cpp
+    src/render/camera_path.cpp
     src/ui/ui.cpp
     src/ui/font_data.cpp
     src/ui/controls.cpp
@@ -145,7 +155,7 @@ if(R4_BUILD_APPS)
     endif()
     # the examples of the README, built with the viewer (SDL2)
     if(R4_BUILD_EXAMPLES)
-        foreach(example hello_model forest hierarchy ui_panel cockpit town pick)
+        foreach(example hello_model forest hierarchy ui_panel cockpit town pick drive)
             add_executable(${example} examples/${example}.cpp)
             target_link_libraries(${example} PRIVATE r4nkine
                 $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>

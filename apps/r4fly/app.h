@@ -3,6 +3,7 @@
 
 #include "r4/assets/model.h"
 #include "r4/gpu/device.h"
+#include "r4/render/camera_path.h"
 #include "r4/render/postprocess.h"
 #include "r4/render/renderer.h"
 #include "r4/render/viewer.h"
@@ -27,9 +28,49 @@ struct LoadedFile {
     std::string path;
     std::shared_ptr<assets::Model> model;
     scene::NodePtr node;
+    scene::NodePtr place; // its parent: the file in meters (-unit), beside the others
     size_t triangles = 0;
     size_t lines = 0;
     size_t points = 0;
+};
+
+// a path over a file: a .path of perfly, or a route of the SGI demos in the file (its *PF comments): a tour that the eye flies
+// (HOST_RT), or the traffic, a model that travels its route without end
+struct Tour {
+    std::string name;
+    render::CameraPath path; // in the space of the route
+    scene::NodePtr place;    // the file in the world
+    Mat4 toPlace{1.0f};      // from the space of the route to the file
+    std::shared_ptr<scene::Geode> line;
+    // the model that travels it (a route), its matrix at rest
+    scene::NodePtr vehicle;
+    Mat4 vehicleRest{1.0f};
+    // the shadow of the model (its group SHADOW, taken out of the model) on the ground under it; toShadow: from the space of the
+    // vehicle's children to the parent of the group
+    std::shared_ptr<scene::Group> shadow;
+    Mat4 toShadow{1.0f};
+    bool traffic = false; // not a tour: its model always travels it
+    bool start = false;   // HOST_START
+    float distance = 0;   // along the path
+    float speed = 0;
+    float stopped = 0; // seconds at a speed of 0 at the end of an open route
+    float pause = 0;   // seconds left on a point with a wait
+    // on board: the angles of the eye (heading, pitch, roll) follow those of the route with this delay in seconds (0: at once)
+    float smoothTime = 0;
+    Vec3 angles{0.0f};
+    bool hasAngles = false;
+    // the path in the world
+    Mat4 toWorld() const {
+        return place->matrix() * toPlace;
+    }
+};
+
+// a view saved in a file, in the world
+struct SavedView {
+    std::string name;
+    Vec3 eye;
+    float heading = 0;
+    float pitch = 0;
 };
 
 struct App {
@@ -44,13 +85,56 @@ struct App {
     float viewH = 30;
     float viewP = 25;
     float viewZ = 1;
-    // a meter of the first file (its units taken as meters) in the world, where each file has a radius of 1: the eye height, the
-    // speed and the body of WALK and FLY, and the scale of VR, in true meters
-    float meter = 1;
+    // the tours (t plays or stops the selected one) and the traffic
+    std::vector<Tour> tours;
+    std::vector<Tour> traffic;
+    std::vector<SavedView> views;
+    int tour = 0;
+    bool touring = false;
+    float tourScale = 1; // multiplies the speed of the path
+    bool showPaths = true;
+    bool moveTraffic = true;
+    bool chase = true; // a tour with a model: the eye behind it, else on board
+    // the eye tied to a model of the traffic (an index in traffic, -1: free), with one of the tether views
+    int tether = -1;
+    int tetherView = 0;
+    std::vector<assets::Tether> tetherViews;
+    void playTour(bool on) {
+        touring = on && tour >= 0 && tour < (int)tours.size();
+        if (touring) {
+            tether = -1;
+        }
+        if (touring) {
+            viewer.setMode(render::Viewer::Mode::FLY);
+            tours[tour].speed = 0;
+            tours[tour].stopped = 0;
+            tours[tour].pause = 0;
+            tours[tour].hasAngles = false;
+        }
+    }
+    void showView(const SavedView &v) {
+        playTour(false);
+        tether = -1;
+        viewer.setMode(render::Viewer::Mode::FLY);
+        viewer.setEye(v.eye);
+        viewer.setAngles(v.heading, v.pitch, 0);
+    }
 
     std::shared_ptr<scene::Group> top;    // the models and the overlay
     std::shared_ptr<scene::Group> models; // what is shown
     std::vector<LoadedFile> files;
+    // the transforms that move by themselves (Rotor, Pendulum, Shuttle of Inventor), and their clock in seconds
+    std::vector<std::pair<scene::NodePtr, assets::Animator>> animated;
+    // the zones of the SGI demos (assets::Zone): a group drawn or not, hit or not, as the eye is in a volume or not
+    struct ZoneState {
+        scene::NodePtr group;
+        assets::Zone zone;
+        Mat4 fromWorld{1.0f}; // from the world to the space of the group
+        uint32_t mask = ~0u;  // of the group, when it is shown
+        uint32_t isectMask = ~0u;
+    };
+    std::vector<ZoneState> zones;
+    double animationTime = 0;
     // the files that could not be read, with the reason, shown in the panel
     std::vector<std::string> errors;
 
@@ -96,20 +180,21 @@ struct App {
     double lastFrameTime = 0;
     std::string snapRequest; // a capture without the GUI at the next frame
 
-    // INSPECT the models from the view of -view, the reach of the shadows about their size
+    // INSPECT the models from the view of -view; the body of WALK and FLY and the scale of VR in meters (the world is in meters);
+    // the reach of the shadows about the size of the models, at most 200 m (casters up to 2 km towards the light)
     void resetView() {
         viewer.world = models.get();
         viewer.frame(models->bounds(), viewH, viewP);
         viewer.setDistance(viewer.distance() / (viewZ > 0 ? viewZ : 1));
-        viewer.eyeHeight = 1.7f * meter;
-        viewer.stepHeight = 0.6f * meter;
-        viewer.bodyRadius = 0.4f * meter;
-        viewer.speed = 4 * meter;
-        viewer.vrScale = meter;
+        viewer.eyeHeight = 1.7f;
+        viewer.stepHeight = 0.6f;
+        viewer.bodyRadius = 0.4f;
+        viewer.speed = 4;
+        viewer.vrScale = 1;
         if (renderer) {
             const float r = viewer.scene().radius;
-            renderer->options().shadowDistance = r * 4;
-            renderer->options().shadowCasterReach = r * 2;
+            renderer->options().shadowDistance = std::min(r * 4, 200.0f);
+            renderer->options().shadowCasterReach = std::min(r * 2, 2000.0f);
         }
     }
 };

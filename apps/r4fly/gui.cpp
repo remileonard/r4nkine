@@ -161,8 +161,9 @@ void settingsPanel(App &app, ui::Context &g, float height) {
                 v.setDistance(distance);
             }
         } else {
-            g.slider("Speed", v.speed, radius * 0.001f, radius * 2, "%.3g", true);
-            g.slider("Eye Height", v.eyeHeight, radius * 0.001f, radius * 0.5f, "%.3g", true, v.mode() == Mode::WALK);
+            // in meters: a walk (4 m/s) and an eye (1.7 m) in the range, whatever the size of the scene
+            g.slider("Speed", v.speed, std::min(radius * 0.001f, 0.1f), std::max(radius * 2, 10.0f), "%.3g", true);
+            g.slider("Eye Height", v.eyeHeight, std::min(radius * 0.001f, 0.1f), std::max(radius * 0.5f, 3.0f), "%.3g", true, v.mode() == Mode::WALK);
         }
         g.toggle("Automatic Clip Planes", v.autoClip);
         g.slider("Near Clip", v.znear, radius * 1e-5f, radius * 10, "%.4g", true, !v.autoClip);
@@ -188,6 +189,62 @@ void settingsPanel(App &app, ui::Context &g, float height) {
             v.setTarget(v.scene().center);
         }
         g.columns(1);
+        if (!app.tours.empty()) {
+            std::vector<std::string> names;
+            for (const Tour &t : app.tours) {
+                names.push_back(t.start ? t.name + " (start)" : t.name);
+            }
+            if (g.menu("Tour", app.tour, names)) {
+                app.tours[app.tour].distance = 0;
+            }
+            g.columns(2);
+            if (g.button(app.touring ? "Stop the Tour (T)" : "Fly the Tour (T)")) {
+                app.playTour(!app.touring);
+            }
+            g.toggle("Show the Paths", app.showPaths);
+            g.columns(1);
+            const Tour &t = app.tours[app.tour];
+            if (t.vehicle) {
+                g.toggle("Behind the Model (else on Board)", app.chase);
+            }
+            g.slider("Tour Speed", app.tourScale, 0.1f, 10, "x %.2f", true);
+            g.message(fmt("%.0f / %.0f, %.0f a second", t.distance, t.path.length(), t.speed).c_str());
+        } else if (!app.traffic.empty()) {
+            g.toggle("Show the Paths", app.showPaths);
+        }
+        if (!app.traffic.empty()) {
+            g.toggle(fmt("Traffic (%.0f Models)", (double)app.traffic.size()).c_str(), app.moveTraffic);
+            // the eye tied to a model of the traffic, with a tether view
+            std::vector<std::string> names{"Free"};
+            for (const Tour &t : app.traffic) {
+                names.push_back(t.name);
+            }
+            int tied = app.tether + 1;
+            if (g.menu("Tether", tied, names)) {
+                app.tether = tied - 1;
+                if (app.tether >= 0) {
+                    app.playTour(false);
+                    v.setMode(Mode::FLY);
+                }
+            }
+            if (app.tether >= 0 && !app.tetherViews.empty()) {
+                std::vector<std::string> views;
+                for (const assets::Tether &tv : app.tetherViews) {
+                    views.push_back(tv.name);
+                }
+                g.menu("Tether View", app.tetherView, views);
+            }
+        }
+        if (!app.views.empty()) {
+            g.label("Saved Views:");
+            g.columns(3);
+            for (const SavedView &sv : app.views) {
+                if (g.button(sv.name.c_str())) {
+                    app.showView(sv);
+                }
+            }
+            g.columns(1);
+        }
     }
     if (g.section("Lighting", app.openLight)) {
         g.columns(2);
@@ -197,6 +254,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         g.slider("Sun Azimuth", app.lightAzimuth, -180, 180, "%.0f", false, !app.headlight);
         g.slider("Sun Elevation", app.lightElevation, -89, 89, "%.0f", false, !app.headlight);
         g.color("Light Color", env.lightColor);
+        g.slider("Emission", env.emission, 0, 1, "%.2f");
         g.color("Ambient", env.ambient);
     }
     if (g.section("Environment", app.openEnv)) {
@@ -228,7 +286,7 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         g.toggle("Shadows", o.shadows);
         if (o.shadows) {
             float r = radius;
-            g.slider("Shadow Distance", o.shadowDistance, r * 0.1f, r * 50, "%.3g", true);
+            g.slider("Shadow Distance", o.shadowDistance, r * 0.001f, r * 50, "%.3g", true);
             g.slider("Shadow Strength", o.shadowStrength, 0, 1, "%.2f");
             int sizes[] = {1024, 2048, 4096};
             int sel = o.shadowMapSize <= 1024 ? 0 : o.shadowMapSize <= 2048 ? 1 : 2;

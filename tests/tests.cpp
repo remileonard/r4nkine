@@ -6,7 +6,9 @@
 #include "r4/math.h"
 #include "r4/raster/raster.h"
 #include "r4/render/renderer.h"
+#include "r4/render/camera_path.h"
 #include "r4/render/viewer.h"
+#include "r4/scene/fixed_step.h"
 #include "r4/scene/isect.h"
 #include "r4/scene/node.h"
 
@@ -14,6 +16,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 using namespace r4;
@@ -224,8 +228,8 @@ static void testLoaders(const std::string &dir) {
 static void testLegacyFormats(const std::string &dir) {
     std::string err;
     auto ext = assets::modelExtensions();
-    // the 11 formats of R4nkine first, then those of Assimp when it is there
-    CHECK(ext.size() >= 11 && ext[0] == "obj" && ext[10] == "glb");
+    // the 12 formats of R4nkine first, then those of Assimp when it is there
+    CHECK(ext.size() >= 14 && ext[0] == "obj" && ext[9] == "cflt" && ext[10] == "sv" && ext[11] == "iv" && ext[13] == "glb");
 
     auto d = assets::loadModel(dir + "/plane.d", &err);
     CHECK(d != nullptr);
@@ -284,6 +288,24 @@ static void testLegacyFormats(const std::string &dir) {
         CHECK(near(w->meshes[0].bounds.max, {3, 1, 0}) && w->meshes[0].vertices[0].color == 0xff00ff00u);
     } else {
         std::fprintf(stderr, "%s\n", err.c_str());
+    }
+
+    // a color table of 512 packed colors (the files of Macau): the face red
+    auto f512 = assets::loadModel(dir + "/tri512.flt", &err);
+    CHECK(f512 && f512->meshes.size() == 1 && (f512->meshes[0].vertices[0].color & 0xffffff) == 0x0000ff);
+
+    // the zones of the SGI demos: the cubes are volumes, not meshes; the triangle is drawn
+    auto zf = assets::loadModel(dir + "/zones.flt", &err);
+    CHECK(zf && zf->meshes.size() == 1 && zf->zones.size() == 2);
+    if (zf && zf->zones.size() == 2) {
+        for (const assets::Zone &z : zf->zones) {
+            const std::string &group = zf->nodes[z.node].name;
+            CHECK((group == "z1" && z.switchOn && z.planes.size() == 6) || (group == "z2" && !z.switchOn && z.planes.size() == 6));
+            CHECK(z.contains({0.5f, 1, 1.5f}) && z.contains({0.99f, 1.99f, 2.99f}) && !z.contains({1.5f, 1, 1.5f}) && !z.contains({0.5f, 1, -0.5f}));
+        }
+        for (const assets::Node &n : zf->nodes) {
+            CHECK(!(n.name == "box1" || n.name == "box2") || (n.meshes.empty() && n.isectMask == 0));
+        }
     }
 
     auto f = assets::loadModel(dir + "/tri.flt", &err);
@@ -646,6 +668,264 @@ static scene::NodePtr isectGeode(const std::shared_ptr<render::GpuMesh> &mesh, c
     return g;
 }
 
+// the sky: by the name of its texture or material, unlit and without shadows; not a skyscraper
+static void testMarkSky() {
+    assets::Model m;
+    for (const char *n : {"texture/clouds.pfi", "skyscraper.rgb", "sky.int"}) {
+        assets::Image img;
+        img.name = n;
+        m.images.push_back(img);
+        assets::Material mat;
+        mat.diffuseImage = (int)m.images.size() - 1;
+        m.materials.push_back(mat);
+    }
+    assets::Material dome;
+    dome.name = "SkyDome";
+    m.materials.push_back(dome);
+    CHECK(assets::markSky(m) == 3);
+    CHECK(m.materials[0].shading == assets::Shading::UNLIT && !m.materials[0].castShadows && !m.materials[0].receiveShadows);
+    CHECK(m.materials[1].shading == assets::Shading::PHONG && m.materials[1].castShadows);
+    CHECK(m.materials[2].shading == assets::Shading::UNLIT && m.materials[3].shading == assets::Shading::UNLIT);
+}
+
+// a SuperViewer file: a material, a model with an L (concave) cut into 4 triangles of the same area as the L
+static void testSuperViewer() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_l.sv";
+    {
+        std::ofstream out(file);
+        out << "/* SuperViewer Model File\nmaterial 1  0.2 0.2 0.2  0.8 0.1 0.1  0 0 0  10  0 0 0\nmodel L\nmaterial 1\nbackface on\nconcave\n"
+               "poly3d 7\n0 0 0\n2 0 0\n2 1 0\n1 1 0\n1 2 0\n0 2 0\n0 0 0\nendmodel\n";
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1 && m->nodes.size() == 2 && m->nodes[1].name == "L");
+    if (m && !m->meshes.empty()) {
+        const assets::Mesh &mesh = m->meshes[0];
+        float area = 0;
+        bool up = true;
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+            const Vec3 n = cross(mesh.vertices[mesh.indices[t + 1]].position - a, mesh.vertices[mesh.indices[t + 2]].position - a);
+            area += 0.5f * length(n);
+            up = up && n.z > 0;
+        }
+        CHECK(mesh.indices.size() == 12 && near(area, 3) && up);
+        CHECK(m->materials[mesh.material].doubleSided && near(m->materials[mesh.material].diffuse.x, 0.8f));
+    }
+    fs::remove(file);
+}
+
+// the fixed step of APP: whole steps, the rest waits, a slow frame does not run more than maxSteps
+static void testFixedStep() {
+    scene::FixedStep f(0.01f, 4);
+    CHECK(f.advance(0.025f) == 2 && near(f.alpha(), 0.5f));
+    CHECK(f.advance(0.005f) == 1 && near(f.alpha(), 0.0f));
+    CHECK(f.advance(0.004f) == 0 && near(f.alpha(), 0.4f));
+    CHECK(f.advance(1.0f) == 4 && f.alpha() <= 1.0f);
+    f.reset();
+    CHECK(f.advance(0.0f) == 0 && near(f.alpha(), 0.0f));
+}
+
+// Inventor: a NURBS surface of degree 1 (a square of 2), its texture coordinates made by a TextureCoordinatePlane
+static void testInventorNurbs() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_nurbs.iv";
+    {
+        std::ofstream out(file);
+        out << "#Inventor V2.1 ascii\n\nSeparator {\n  TextureCoordinatePlane { directionS 0.5 0 0 directionT 0 0.5 0 }\n"
+               "  Coordinate3 { point [ 0 0 0, 2 0 0, 0 2 0, 2 2 0 ] }\n"
+               "  NurbsSurface { numUControlPoints 2 numVControlPoints 2 uKnotVector [ 0, 0, 1, 1 ] vKnotVector [ 0, 0, 1, 1 ] }\n}\n";
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1);
+    if (m && m->meshes.size() == 1) {
+        const assets::Mesh &mesh = m->meshes[0];
+        float area = 0;
+        bool uv = true;
+        for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+            const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+            area += 0.5f * length(cross(mesh.vertices[mesh.indices[t + 1]].position - a, mesh.vertices[mesh.indices[t + 2]].position - a));
+        }
+        for (const assets::Vertex &v : mesh.vertices) {
+            uv = uv && near(v.uv.x, v.position.x * 0.5f) && near(v.uv.y, v.position.y * 0.5f);
+        }
+        CHECK(near(area, 4) && near(mesh.bounds.max.x, 2) && uv);
+    }
+    fs::remove(file);
+}
+
+// a binary Inventor 2.1 file: a Separator, a face set with its vertices in a VertexProperty
+static void testInventorBinary() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_bin.iv";
+    std::string d = "#Inventor V2.1 binary  \n";
+    auto u32 = [&](uint32_t v) {
+        for (int k = 3; k >= 0; k--) {
+            d += (char)(v >> (8 * k));
+        }
+    };
+    auto str = [&](const std::string &t) {
+        u32((uint32_t)t.size());
+        d += t;
+        while (d.size() % 4) {
+            d += '\0';
+        }
+    };
+    auto f32 = [&](float f) {
+        uint32_t v;
+        std::memcpy(&v, &f, 4);
+        u32(v);
+    };
+    str("Separator");
+    u32(2); // a group
+    u32(0); // no field
+    u32(1); // one child
+    str("IndexedFaceSet");
+    u32(0);
+    u32(2);
+    str("vertexProperty");
+    str("VertexProperty");
+    u32(0);
+    u32(1);
+    str("vertex");
+    u32(4);
+    for (float c : {0.f, 0.f, 0.f, 2.f, 0.f, 0.f, 2.f, 1.f, 0.f, 0.f, 1.f, 0.f}) {
+        f32(c);
+    }
+    u32(0); // the flags of vertex
+    u32(0); // the flags of vertexProperty
+    str("coordIndex");
+    u32(5);
+    for (int i : {0, 1, 2, 3, -1}) {
+        u32((uint32_t)i);
+    }
+    u32(0);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << d;
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1 && m->meshes[0].indices.size() == 6);
+    if (m && !m->meshes.empty()) {
+        CHECK(near(m->meshes[0].bounds.max.x, 2));
+    }
+    fs::remove(file);
+}
+
+// an older Designer's Workbench file (pitts.dwb): the color of a polygon an index in the color table, Y up at 0x80 of its header
+static void testOldDWB() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests_old.dwb";
+    std::vector<unsigned char> d;
+    auto u16 = [&](unsigned v) {
+        d.push_back((unsigned char)(v >> 8));
+        d.push_back((unsigned char)v);
+    };
+    auto u32 = [&](uint32_t v) {
+        u16(v >> 16);
+        u16(v & 0xffff);
+    };
+    auto f32 = [&](float f) {
+        uint32_t v;
+        std::memcpy(&v, &f, 4);
+        u32(v);
+    };
+    auto record = [&](unsigned op, unsigned len) {
+        u16(op);
+        u16(len);
+        return d.size();
+    };
+    size_t h = record(0x1771, 0x88);
+    d.resize(h + 0x88, 0);
+    d[h + 1] = 9;    // the older header
+    d[h + 0x81] = 2; // Y up
+    record(0x1790, 12);
+    for (unsigned c : {0u, 0u, 0u, 243u, 0u, 0u}) { // black, red
+        u16(c);
+    }
+    size_t poly = record(0x1775, 76);
+    d.resize(poly + 76, 0);
+    d[poly + 3] = 0xff; // color 1, intensity 127
+    d[poly + 5] = 3;
+    d[poly + 0x10] = d[poly + 0x11] = 0xff; // no texture
+    record(0x177a, 3 * 44);
+    for (Vec3 p : {Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0)}) {
+        u32(0);
+        f32(p.x);
+        f32(p.y);
+        f32(p.z);
+        for (int k = 0; k < 7; k++) {
+            f32(0);
+        }
+    }
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write((const char *)d.data(), (std::streamsize)d.size());
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 1 && m->meshes[0].indices.size() == 3);
+    if (m && !m->meshes.empty()) {
+        CHECK((m->meshes[0].vertices[0].color & 0xffffff) == 243u && (m->meshes[0].vertices[0].color >> 24) == 255u);
+        // Y up: the point (0, 1, 0) of the file is up
+        CHECK(near(transformPoint(m->nodes[0].local, Vec3(0, 1, 0)), axes::kUp));
+    }
+    fs::remove(file);
+}
+
+// Open Inventor: a concave face set used twice (DEF, USE), a material, a Rotor that turns what comes after it
+static void testInventor() {
+    namespace fs = std::filesystem;
+    const fs::path file = fs::temp_directory_path() / "r4_tests.iv";
+    {
+        std::ofstream out(file);
+        out << "#Inventor V2.0 ascii\n\nSeparator {\n  Material { diffuseColor 1 0 0 }\n  DEF piece Separator {\n"
+               "    Coordinate3 { point [ 0 0 0, 2 0 0, 2 1 0, 1 1 0, 1 2 0, 0 2 0 ] }\n"
+               "    IndexedFaceSet { coordIndex [ 0, 1, 2, 3, 4, 5, -1 ] }\n  }\n"
+               "  Translation { translation 5 0 0 }\n  Rotor { rotation 0 1 0 0 speed 0.25 }\n  USE piece\n  Cube { }\n}\n";
+    }
+    std::string err;
+    auto m = assets::loadModel(file.string(), &err);
+    CHECK(m && m->meshes.size() == 3 && m->animators.size() == 1);
+    if (m && m->meshes.size() == 3 && m->animators.size() == 1) {
+        for (int k = 0; k < 2; k++) {
+            const assets::Mesh &mesh = m->meshes[k];
+            float area = 0;
+            for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
+                const Vec3 a = mesh.vertices[mesh.indices[t]].position;
+                area += 0.5f * length(cross(mesh.vertices[mesh.indices[t + 1]].position - a, mesh.vertices[mesh.indices[t + 2]].position - a));
+            }
+            CHECK(mesh.indices.size() == 12 && near(area, 3));
+        }
+        CHECK(m->meshes[2].indices.size() == 36 && near(m->materials[m->meshes[2].material].diffuse.x, 1));
+        const assets::Animator &a = m->animators[0];
+        CHECK(a.kind == assets::Animator::Kind::ROTOR && a.node >= 0 && !m->nodes[a.node].meshes.empty() && m->nodes[a.node].meshes.back() == 2);
+        // a quarter turn about Y after 1 second
+        const Vec3 x = transformPoint(assets::animatorMatrix(a, 1), Vec3(1, 0, 0));
+        CHECK(near(x.x, 0) && near(x.z, -1));
+    }
+    fs::remove(file);
+}
+
+// a switch with masks (OpenFlight): the value is a mask, the bit i shows the child i
+static void testSwitchMasks() {
+    scene::Switch sw;
+    sw.setMasks({0x3fu, 0x3u, 0x0u}, 1); // a digit: 0, 1, blank
+    sw.setValue(1);
+    CHECK(sw.maskCount() == 3 && sw.isActive(0) && sw.isActive(1) && !sw.isActive(2));
+    sw.setValue(0);
+    CHECK(sw.isActive(5) && !sw.isActive(6));
+    sw.setValue(2);
+    CHECK(!sw.isActive(0));
+    sw.setValue(7);
+    CHECK(!sw.isActive(0));
+    sw.setValue(scene::Switch::kAll);
+    CHECK(sw.isActive(40));
+}
+
 static void testIsect() {
     auto cube = isectCube();
     CHECK(cube->triangles && cube->triangles->triangleCount() == 12);
@@ -882,6 +1162,181 @@ static void testViewer() {
     CHECK(near(v.eye(), {10, 10, v.eyeHeight}, 1e-3f));
 }
 
+static void testCameraPath() {
+    render::CameraPath p;
+    std::string err;
+    CHECK(!p.parse("line 0 0 0 1 1\n", &err) && err.find("line 1") != std::string::npos);
+    CHECK(!p.parse("fly 1 2 3\n", &err) && err.find("unknown") != std::string::npos);
+    // a square of 100 with fillets of 20, closed, as tour.path of perfly
+    const char *square = "# a square\nspeed 10 100\nline 0 0 5 100 0 5\nfillet 20\nline 100 0 5 100 100 5\nfillet 20\n"
+                         "line 100 100 5 0 100 5\nfillet 20\nline 0 100 5 0 0 5\nfillet 20\nclose\n";
+    CHECK(p.parse(square, &err) && p.closed() && near(p.speed, 10) && near(p.acceleration, 100));
+    // 4 sides of 100 - 2 * 20, 4 quarter circles of radius 20
+    const float expect = 4 * 60 + 4 * (kPi * 0.5f * 20);
+    CHECK(std::fabs(p.length() - expect) < 0.05f);
+    Vec3 pt;
+    Vec3 dir;
+    p.sample(30, pt, dir);
+    CHECK(near(pt, {50, 0, 5}, 1e-3f) && near(dir, {1, 0, 0}, 1e-3f));
+    // the middle of the first arc: 20 from the corner along the bisector, minus the radius
+    p.sample(80 + kPi * 0.25f * 20 - 20, pt, dir);
+    const float k = 20 - 20 / std::sqrt(2.0f);
+    CHECK(near(pt, {100 - k, k, 5}, 0.05f) && near(dir, normalize(Vec3{1, 1, 0}), 0.02f));
+    // closed: the distance wraps
+    p.sample(p.length() + 30, pt, dir);
+    CHECK(near(pt, {50, 0, 5}, 1e-3f));
+    // the speed grows with the acceleration, then the distance wraps
+    float s = 0;
+    float v = 0;
+    p.advance(s, v, 0.05f);
+    CHECK(near(v, 5) && near(s, 0.25f));
+    for (int i = 0; i < 100; i++) {
+        p.advance(s, v, 0.5f);
+    }
+    CHECK(near(v, 10) && s >= 0 && s < p.length());
+    // waypoints: their speed, pitch and roll interpolated along the length; the speed follows them
+    render::CameraPath w;
+    w.setWaypoints({{{0, 0, 0}, 10, 0, 0}, {{100, 0, 0}, 30, -10, 20}, {{100, 100, 0}, 30, 0, 0}}, false);
+    CHECK(w.hasWaypoints() && !w.closed() && near(w.length(), 200));
+    render::CameraPath::Sample a = w.at(50);
+    CHECK(near(a.point, {50, 0, 0}, 1e-3f) && near(a.speed, 20) && near(a.pitch, -5) && near(a.roll, 10));
+    float ws = 50;
+    float wv = 0;
+    w.advance(ws, wv, 0.1f);
+    CHECK(near(wv, 20) && near(ws, 52));
+    w.setWaypoints({{{0, 0, 0}, 5}, {{10, 0, 0}, 5}, {{10, 10, 0}, 5}, {{0, 0, 0}, 5}}, true);
+    CHECK(w.closed() && w.points().size() == 3 && std::fabs(w.length() - (20 + std::sqrt(200.0f))) < 1e-3f);
+    // a wait of 2 s on the point at 10: s stops there, then goes on; a speed of 0 still reaches the point
+    w.setWaypoints({{{0, 0, 0}, 50}, {{10, 0, 0}, 0, 0, 0, 2}, {{20, 0, 0}, 50}}, false);
+    float pause = 0;
+    ws = 0;
+    w.advance(ws, wv, 0.5f, 1, &pause);
+    CHECK(near(ws, 10) && near(pause, 2));
+    w.advance(ws, wv, 1.5f, 1, &pause);
+    CHECK(near(ws, 10) && wv == 0);
+    w.advance(ws, wv, 1.0f, 1, &pause);
+    w.advance(ws, wv, 0.1f, 1, &pause);
+    CHECK(ws > 10);
+
+    // open: no fillet at the ends, s stops at the end
+    CHECK(p.parse("line 0 0 0 10 0 0\nfillet 5\nline 10 0 0 10 10 0\n", &err) && !p.closed());
+    p.sample(1e6f, pt, dir);
+    CHECK(near(pt, {10, 10, 0}, 1e-3f) && near(dir, {0, 1, 0}, 1e-3f));
+}
+
+static void testPfi() {
+    // a Performer image of 2 x 2, RGB: the header of 13 words, the rows from the bottom
+    std::vector<uint8_t> d;
+    auto word = [&](uint32_t v) {
+        for (int k = 3; k >= 0; k--) {
+            d.push_back((uint8_t)(v >> (8 * k)));
+        }
+    };
+    for (uint32_t v : {0xdb0fdb00u, 0u, 52u, 12u, 2u, 2u, 1u, 3u, 1u, 0u, 0u, 1u, 0u}) {
+        word(v);
+    }
+    for (int i = 0; i < 12; i++) {
+        d.push_back((uint8_t)(i * 10));
+    }
+    assets::Image img;
+    std::string err;
+    CHECK(assets::decodeImage(d.data(), d.size(), img, &err) && img.width == 2 && img.height == 2 && img.channels == 3);
+    CHECK(img.pixels.size() == 12 && img.pixels[0] == 0 && img.pixels[3] == 30 && img.pixels[11] == 110);
+    d.resize(60);
+    CHECK(!assets::decodeImage(d.data(), d.size(), img, &err));
+}
+
+// an SGI image of dimension 2: one channel, its height kept
+static void testSgiDimension2() {
+    std::vector<uint8_t> d(512, 0);
+    const uint16_t head[6] = {474, 0x0001, 2, 2, 3, 1}; // magic, verbatim and 1 byte, dimension, width, height, channels
+    for (int i = 0; i < 6; i++) {
+        d[2 * i] = (uint8_t)(head[i] >> 8);
+        d[2 * i + 1] = (uint8_t)head[i];
+    }
+    d[2] = 0;
+    d[3] = 1;
+    for (int i = 0; i < 6; i++) {
+        d.push_back((uint8_t)(i * 40));
+    }
+    assets::Image img;
+    std::string err;
+    CHECK(assets::decodeImage(d.data(), d.size(), img, &err) && img.width == 2 && img.height == 3 && img.channels == 1);
+    CHECK(img.pixels.size() == 6 && img.pixels[5] == 200);
+}
+
+// the compressed OpenFlight (.cflt) is read as a .flt; an absolute path of a database is found by its end in a copied tree
+static void testCfltAndPaths(const std::string &dir) {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / "r4_tests_db";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "hk" / "texture", ec);
+    fs::create_directories(root / "hk" / "models", ec);
+    fs::copy_file(dir + "/rgb2x2.rgb", root / "hk" / "texture" / "road.rgb", fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(dir + "/tri.flt", root / "hk" / "town.cflt", fs::copy_options::overwrite_existing, ec);
+    const std::string hk = (root / "hk").string() + "/";
+    CHECK(assets::findAsset(hk, "/DATABASE/hong_kong/texture/road.rgb") == hk + "texture/road.rgb");
+    CHECK(assets::findAsset(hk + "models/", "/DATABASE/hong_kong/texture/road.rgb") == hk + "models/../texture/road.rgb");
+    CHECK(assets::findAsset(hk, "/DATABASE/hong_kong/texture/none.rgb").empty());
+    std::string err;
+    auto m = assets::loadModel(hk + "town.cflt", &err);
+    CHECK(m && !m->meshes.empty());
+    fs::remove_all(root, ec);
+}
+
+// the aircraft files (.ad) and the configs of perfly (.perfly) are models
+static void testPerflyFiles(const std::string &dir) {
+    std::string err;
+    auto tri = assets::loadModel(dir + "/tri.flt", &err);
+    auto ad = assets::loadModel(dir + "/plane.ad", &err);
+    CHECK(tri && ad);
+    if (tri && ad) {
+        // the part at its joint, the model turned from Z down to Z up, the store under the root
+        for (size_t i = 0; i < tri->nodes.size(); i++) {
+            if (tri->nodes[i].name == "g1") {
+                CHECK(near(transformPoint(ad->nodes[i].local, {0, 0, 0}), transformPoint(tri->nodes[i].local, {0, 0, 0}) + Vec3{1, 2, 3}, 1e-5f));
+            }
+        }
+        CHECK(near(transformPoint(ad->nodes[0].local, transformPoint(glm::inverse(tri->nodes[0].local), {0, 1, 1})), {0, -1, -1}, 1e-5f));
+        CHECK(ad->meshes.size() == 2 * tri->meshes.size() && ad->materials.size() == 2 * tri->materials.size());
+        const int store = (int)tri->nodes.size();
+        CHECK((int)ad->nodes.size() == 2 * store && ad->nodes[store].name == "tri.flt");
+        CHECK(std::find(ad->nodes[0].children.begin(), ad->nodes[0].children.end(), store) != ad->nodes[0].children.end());
+        CHECK(near(transformPoint(ad->nodes[store].local, transformPoint(glm::inverse(tri->nodes[0].local), {0, 0, 0})), {4, 0, 0}, 1e-5f));
+    }
+    auto scene = assets::loadModel(dir + "/scene.perfly", &err);
+    CHECK(scene != nullptr);
+    if (!scene) {
+        std::fprintf(stderr, "%s\n", err.c_str());
+        return;
+    }
+    // the model at the root, the place and the start as views
+    CHECK(scene->nodes[0].name == "scene.perfly" && scene->nodes[1].name == "tri.flt");
+    CHECK(scene->views.size() == 2);
+    if (scene->views.size() == 2) {
+        const assets::View &place = scene->views[0];
+        CHECK(place.name == "Place" && near(place.eye, {4, 5, 6}) && near(place.heading, 30) && near(place.pitch, 10) && !place.start);
+        const assets::View &start = scene->views[1];
+        CHECK(start.start && start.walk && near(start.eye, {1, 2, 3}) && near(start.heading, 90));
+    }
+    // the vehicle: a route at the speed of its path, closed, its model at rest (X forward to Y forward, scale 2)
+    CHECK(scene->routes.size() == 1);
+    if (scene->routes.size() == 1) {
+        const assets::Route &r = scene->routes[0];
+        CHECK(r.name == "Car" && !r.host && r.closed && r.pathSpeed && near(r.acceleration, 100));
+        CHECK(r.points.size() > 8 && near(r.points[0].speed, 10) && near(r.points[0].position, {20, 0, 5}, 1e-3f));
+        CHECK(r.node > 0 && r.vehicle > 0 && scene->nodes[r.node].name == "Car" && scene->nodes[r.vehicle].name == "Car model");
+        CHECK(near(transformPoint(scene->nodes[r.vehicle].local, {1, 0, 0}), {0, 2, 0}, 1e-5f));
+        CHECK(!scene->nodes[r.vehicle].children.empty());
+    }
+    CHECK(scene->tethers.size() == 1 && scene->tethers[0].name == "Above" && near(scene->tethers[0].offset, {0, -10, 5}) && near(scene->tethers[0].hpr.y, -20));
+    // the path of the vehicle, read by the camera path as by the loader
+    render::CameraPath path;
+    CHECK(path.load(dir + "/square.path", &err) && path.closed() && path.points().size() == scene->routes[0].points.size());
+    CHECK(!assets::loadModel(dir + "/none.perfly", &err));
+}
+
 int main(int argc, char **argv) {
     std::string dir = argc > 1 ? argv[1] : "tests/data";
     testMath();
@@ -891,7 +1346,20 @@ int main(int argc, char **argv) {
     testBounds();
     testScene();
     testIsect();
+    testSwitchMasks();
+    testMarkSky();
+    testSuperViewer();
+    testInventor();
+    testOldDWB();
+    testInventorBinary();
+    testInventorNurbs();
+    testFixedStep();
     testViewer();
+    testCameraPath();
+    testPerflyFiles(dir);
+    testPfi();
+    testSgiDimension2();
+    testCfltAndPaths(dir);
     testLoaders(dir);
     testLegacyFormats(dir);
     testStep2(dir);

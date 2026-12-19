@@ -15,13 +15,20 @@
 //     -state MASK      the state of the models (their default otherwise)
 //     -F dir:dir...    the folders where the textures and references are searched
 //     -vr              the views in a headset, with OpenXR (Windows)
+//     file.path        a path of the eye of perfly over the file before it (speed, line, fillet, close): t flies the tour
+//     file.ad          an aircraft of the SGI flight demos: its model with its moving parts in place, Z up, and its stores
+//     file.perfly      a config of perfly: its scene, its places (saved views), its start, its vehicles (traffic), its tether views
+// The routes of an OpenFlight file of the SGI demos (*PF comments) are tours (HOST_RT) or traffic (a model on its route); its saved
+// views (the eyepoints) are in the Camera panel.
 //     -sound file.wav  a sound that turns about the models, heard from the camera (r4nkine_audio, OpenAL Soft)
 //     -hrtf            with -sound: the HRTF of OpenAL Soft, for headphones
+//     -unit M          the meters of a unit of the files after it, for the formats without a unit (OBJ, Inventor, pfb, ...;
+//                      default 1); OpenFlight gives its units, glTF is in meters
 //
-// The files are loaded side by side under one root. The view: the standard viewer (r4/render/viewer.h), INSPECT, WALK or FLY.
+// The world is in meters, at its true size: the first file where it is, the others side by side on its right. The view: the standard viewer (r4/render/viewer.h), INSPECT, WALK or FLY.
 // Mouse and trackpad: left drag turns, Shift + left drag or the right button pans, Ctrl + left drag, the wheel or two fingers
 // dolly, a double click goes to the point, a click selects the node under the pointer (ISECT), in the empty space deselects.
-// Keys: F1 the GUI, m the next mode (Inspect, Walk, Fly), r or h reset, v the headset on or off, Esc quit; in INSPECT: w wireframe,
+// Keys: F1 the GUI, m the next mode (Inspect, Walk, Fly), r or h reset, t the tour, v the headset on or off, Esc quit; in INSPECT: w wireframe,
 // s statistics; in WALK and FLY: W A S D (Z Q S D on AZERTY) move, Space and C up and down, Shift runs, the arrows turn.
 // In the headset (r4/xr/xr_viewer.h): the left stick moves, the right stick turns by steps, the right trigger teleports,
 // the grips hold the models (INSPECT, FLY), X the next mode, B or Y reset.
@@ -77,7 +84,7 @@ constexpr int kCoreMinor = 3;
 
 void usage() {
     std::fprintf(stderr, "usage: r4fly [-size WxH] [-wire] [-shadows] [-core] [-scale S] [-post LIST] [-nogui] [-frames N] [-snap file.ppm] [-stats] [-view H,P,Z] "
-                         "[-state MASK] [-F dirs] [-vr] [-sound file.wav] [-hrtf] file ...\n");
+                         "[-state MASK] [-F dirs] [-tour NAME] [-board] [-saved N] [-tether NAME] [-tetherview NAME] [-vr] [-sound file.wav] [-hrtf] [-unit M] file ...\n");
     std::exit(1);
 }
 
@@ -125,6 +132,190 @@ void applyPostList(render::PostSettings &s, const std::string &list) {
             palette(4);
         } else {
             std::fprintf(stderr, "r4fly: -post: %s unknown\n", w.c_str());
+        }
+    }
+}
+
+// a path drawn over its file: a line, not hit by the clicks
+std::shared_ptr<scene::Geode> makePathLine(render::Renderer &renderer, const render::CameraPath &path, const std::string &name, uint32_t color) {
+    assets::Mesh m;
+    m.name = name;
+    m.primitive = assets::Primitive::LINES;
+    const auto &pts = path.points();
+    const size_t segs = path.closed() ? pts.size() : pts.size() - 1;
+    for (size_t i = 0; i < segs; i++) {
+        for (Vec3 p : {pts[i], pts[(i + 1) % pts.size()]}) {
+            assets::Vertex v;
+            v.position = p;
+            v.color = color;
+            m.indices.push_back((uint32_t)m.vertices.size());
+            m.vertices.push_back(v);
+        }
+    }
+    m.computeBounds();
+    assets::Material mat;
+    mat.name = "path";
+    mat.shading = assets::Shading::UNLIT;
+    mat.vertexColors = true;
+    auto g = scene::make<scene::Geode>();
+    g->setName(name);
+    g->addDrawable({renderer.uploadMesh(m), renderer.createMaterial(mat)});
+    g->setIsectMask(0);
+    return g;
+}
+
+// a model on its path at s: on the point, turned to the direction (Y forward, Z up), with the roll of the route; backward: turned
+// to the way it goes (a speed below 0)
+Mat4 poseOn(const render::CameraPath &path, float s, bool backward = false) {
+    render::CameraPath::Sample a = path.at(s);
+    if (backward) {
+        a.direction = -a.direction;
+    }
+    return translate(a.point) * rotate(radians(axes::headingOf(a.direction)), axes::kUp) * rotate(radians(axes::pitchOf(a.direction)), axes::kRight) * rotate(radians(a.roll), axes::kForward);
+}
+
+// a group SHADOW under n, its parent, and the matrix from the space of the children of n to that parent
+bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::Node *&parent, Mat4 &toParent) {
+    for (const scene::NodePtr &c : n.children()) {
+        std::string name = c->name();
+        for (char &k : name) {
+            k = (char)std::toupper((unsigned char)k);
+        }
+        if (name == "SHADOW") {
+            shadow = c;
+            parent = &n;
+            toParent = m;
+            return true;
+        }
+        if (findShadow(*c, m * c->matrix(), shadow, parent, toParent)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the ISECT mask bit of the ground: the vehicles do not have it
+constexpr uint32_t GROUND_ISECT = assets::ISECT_SOLID;
+
+// the shadow flat on the ground under the model, turned to its heading; hidden when nothing is under it
+// the zones of the SGI demos, as cperfly before its culling: a group of SWITCH_ON is drawn only while the eye is in its volume, a
+// group of SWITCH_OFF only while it is out; a group not drawn is not hit by the queries either
+void updateZones(App &app, Vec3 eye) {
+    for (App::ZoneState &z : app.zones) {
+        const bool in = z.zone.contains(transformPoint(z.fromWorld, eye));
+        const bool shown = in == z.zone.switchOn;
+        z.group->setMask(shown ? z.mask : 0u);
+        z.group->setIsectMask(shown ? z.isectMask : 0u);
+    }
+}
+
+void placeShadow(App &app, Tour &t) {
+    if (!t.shadow) {
+        return;
+    }
+    const Mat4 frame = t.toWorld() * t.vehicle->matrix() * t.toShadow;
+    const float s = maxScale(frame);
+    const Vec3 up = axes::kUp;
+    const Vec3 o = transformPoint(frame, Vec3(0.0f));
+    scene::Hit hit;
+    if (s <= 0 || !scene::intersect(*app.models, {o, o - up * (20000 * s)}, hit, GROUND_ISECT)) {
+        t.shadow->setMask(0);
+        return;
+    }
+    Vec3 f = transformVector(frame, Vec3(0, 1, 0));
+    f -= up * dot(f, up);
+    f = length(f) > 1e-9f ? normalize(f) : axes::kForward;
+    Mat4 w(1.0f);
+    w[0] = Vec4(cross(f, up) * s, 0);
+    w[1] = Vec4(f * s, 0);
+    w[2] = Vec4(up * s, 0);
+    // the shadow of the model lies under its wheels: there on the ground, 0.3 units over it
+    const float low = t.shadow->children()[0]->bounds().center.z;
+    w[3] = Vec4(hit.point + up * (s * (0.3f - low)), 1);
+    t.shadow->setMatrix(inverse(t.place->matrix()) * w);
+    t.shadow->setMask(0xffffffffu);
+}
+
+// the traffic moves; the selected tour moves and carries the eye: on board (with the pitch and the roll of the route) or behind
+// its model; the models of the other tours wait where their tour is
+void updateTours(App &app, float dt) {
+    for (Tour &t : app.traffic) {
+        if (app.moveTraffic) {
+            t.path.advance(t.distance, t.speed, dt, app.tourScale, &t.pause);
+        }
+        t.vehicle->setMatrix(poseOn(t.path, t.distance, t.speed < 0) * t.vehicleRest);
+        placeShadow(app, t);
+    }
+    // the eye tied to a model of the traffic: a tether view in the frame of its path, else behind it, looking at it
+    if (app.tether >= 0 && app.tether < (int)app.traffic.size() && !app.touring) {
+        const Tour &t = app.traffic[app.tether];
+        const Mat4 frame = t.toWorld() * poseOn(t.path, t.distance, t.speed < 0);
+        if (app.tetherView >= 0 && app.tetherView < (int)app.tetherViews.size()) {
+            const assets::Tether &tv = app.tetherViews[app.tetherView];
+            const Vec3 look = normalize(transformVector(frame, transformVector(axes::hprMatrix(tv.hpr), axes::kForward)));
+            app.viewer.setEye(transformPoint(frame, tv.offset));
+            app.viewer.setAngles(axes::headingOf(look), std::clamp(axes::pitchOf(look), -89.0f, 89.0f), 0);
+        } else {
+            const Mat4 world = t.toWorld();
+            const Vec3 p = transformPoint(frame, Vec3(0.0f));
+            const Vec3 d = normalize(transformVector(frame, axes::kForward));
+            const float r = std::max(t.vehicle->bounds().radius * maxScale(world), 1e-6f);
+            const Vec3 eye = p - d * (r * 2.2f) + axes::kUp * (r * 0.6f);
+            const Vec3 look = normalize(p - eye);
+            app.viewer.setEye(eye);
+            app.viewer.setAngles(axes::headingOf(look), axes::pitchOf(look), 0);
+        }
+    }
+    for (size_t i = 0; i < app.tours.size(); i++) {
+        Tour &t = app.tours[i];
+        const bool active = app.touring && (int)i == app.tour;
+        if (active) {
+            t.path.advance(t.distance, t.speed, dt, app.tourScale, &t.pause);
+            // an open route: at its end, or stopped there, it starts again 2 s later
+            if (!t.path.closed() && (t.distance >= t.path.length() - 1e-3f || t.speed < 1e-3f)) {
+                t.stopped += dt;
+                if (t.stopped > 2) {
+                    t.distance = 0;
+                    t.stopped = 0;
+                }
+            } else {
+                t.stopped = 0;
+            }
+        }
+        if (t.vehicle) {
+            t.vehicle->setMatrix(poseOn(t.path, t.distance, t.speed < 0) * t.vehicleRest);
+            // on board, the model is not seen from the inside
+            t.vehicle->setMask(active && !app.chase ? 0 : 0xffffffffu);
+            placeShadow(app, t);
+        }
+        if (!active) {
+            continue;
+        }
+        const Mat4 world = t.toWorld();
+        const render::CameraPath::Sample a = t.path.at(t.distance);
+        const Vec3 p = transformPoint(world, a.point);
+        const Vec3 d = normalize(transformVector(world, a.direction));
+        if (t.vehicle && app.chase) {
+            // behind and above the model, looking at it
+            const float r = std::max(t.vehicle->bounds().radius * maxScale(world), 1e-6f);
+            const Vec3 eye = p - d * (r * 2.2f) + axes::kUp * (r * 0.5f);
+            const Vec3 look = normalize(p + axes::kUp * (r * 0.15f) - eye);
+            app.viewer.setEye(eye);
+            app.viewer.setAngles(axes::headingOf(look), axes::pitchOf(look), 0);
+        } else {
+            app.viewer.setEye(p);
+            const Vec3 target = t.path.hasWaypoints() ? Vec3(axes::headingOf(d), a.pitch, a.roll) : Vec3(axes::headingOf(d), axes::pitchOf(d), 0);
+            if (!t.hasAngles || t.smoothTime <= 0) {
+                t.angles = target;
+                t.hasAngles = true;
+            } else {
+                // the delay of the route: each angle goes to its target, the heading by the short way
+                const float k = 1 - std::exp(-dt / t.smoothTime);
+                Vec3 delta = target - t.angles;
+                delta.x -= 360 * std::round(delta.x / 360);
+                t.angles += delta * k;
+            }
+            app.viewer.setAngles(t.angles.x, t.angles.y, t.angles.z);
         }
     }
 }
@@ -228,10 +419,20 @@ int main(int argc, char **argv) {
 #endif
     const char *snap = nullptr;
     long state = -1;
+    std::string tourName;       // the tour to fly at the start
+    int savedView = 0;          // the saved view to show at the start, from 1
+    std::string tetherName;     // the model of the traffic the eye is tied to at the start
+    std::string tetherViewName; // and its tether view
     bool vr = false;
     std::string soundFile;
     bool hrtf = false;
     std::vector<std::string> files;
+    std::vector<float> fileUnits; // the meters of a unit of each file (-unit)
+    float unit = 1;
+    // the view of the start of the first file that has one
+    bool hasStart = false;
+    SavedView start;
+    bool startWalk = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-size" && i + 1 < argc) {
@@ -258,6 +459,16 @@ int main(int argc, char **argv) {
             if (std::sscanf(argv[++i], "%f,%f,%f", &app.viewH, &app.viewP, &app.viewZ) < 2) {
                 usage();
             }
+        } else if (a == "-tour" && i + 1 < argc) {
+            tourName = argv[++i];
+        } else if (a == "-tether" && i + 1 < argc) {
+            tetherName = argv[++i];
+        } else if (a == "-tetherview" && i + 1 < argc) {
+            tetherViewName = argv[++i];
+        } else if (a == "-board") {
+            app.chase = false;
+        } else if (a == "-saved" && i + 1 < argc) {
+            savedView = std::atoi(argv[++i]);
         } else if (a == "-state" && i + 1 < argc) {
             state = std::strtol(argv[++i], nullptr, 0);
         } else if (a == "-F" && i + 1 < argc) {
@@ -279,10 +490,16 @@ int main(int argc, char **argv) {
             hrtf = true;
         } else if (a == "-stats") {
             app.printStats = true;
+        } else if (a == "-unit" && i + 1 < argc) {
+            unit = (float)std::atof(argv[++i]);
+            if (unit <= 0) {
+                usage();
+            }
         } else if (!a.empty() && a[0] == '-') {
             usage();
         } else {
             files.push_back(a);
+            fileUnits.push_back(unit);
         }
     }
     if (files.empty()) {
@@ -347,14 +564,30 @@ int main(int argc, char **argv) {
     app.models->setName("root");
     app.top->addChild(app.models);
     float x = 0;
-    for (const std::string &f : files) {
+    // a .path goes over the file before it, or over the first one
+    std::vector<std::pair<std::string, int>> pathFiles;
+    for (size_t fi = 0; fi < files.size(); fi++) {
+        const std::string &f = files[fi];
+        if (f.size() > 5 && f.compare(f.size() - 5, 5, ".path") == 0) {
+            pathFiles.push_back({f, (int)app.files.size() - 1});
+            continue;
+        }
         auto model = assets::loadModel(f, &error);
         if (!model) {
             std::fprintf(stderr, "r4fly: %s\n", error.c_str());
             app.errors.push_back(f.substr(f.find_last_of("/\\") + 1) + ": " + error);
             continue;
         }
-        scene::NodePtr node = renderer.upload(*model);
+        std::vector<scene::NodePtr> nodes;
+        if (int skies = assets::markSky(*model)) {
+            std::printf("r4fly: %s: %d materials of the sky: unlit, no shadows\n", f.c_str(), skies);
+        }
+        scene::NodePtr node = renderer.upload(*model, &nodes);
+        for (const assets::Animator &an : model->animators) {
+            if (an.node >= 0 && an.node < (int)nodes.size() && nodes[an.node]) {
+                app.animated.push_back({nodes[an.node], an});
+            }
+        }
         if (state >= 0) {
             node->setStateFilter((uint32_t)state);
         }
@@ -380,16 +613,133 @@ int main(int argc, char **argv) {
         auto place = scene::make<scene::Group>();
         place->setName(f);
         if (!s.empty()) {
-            float k = 1.0f / std::max(s.radius, 1e-6f);
-            place->setMatrix(translate({x + 1, 0, 0}) * scale({k, k, k}) * translate(-s.center));
-            if (app.files.empty()) {
-                app.meter = k;
-            }
+            // in meters, at their true size: the first file where it is, the others side by side on its right
+            const float u = fileUnits[fi];
+            const float r = s.radius * u;
+            const Vec3 at = app.files.empty() ? s.center * u : Vec3(x + r, 0, 0);
+            place->setMatrix(translate(at) * scale({u, u, u}) * translate(-s.center));
+            x = at.x + 1.2f * r;
         }
         place->addChild(node);
         app.models->addChild(place);
-        x += 2.2f;
+        lf.place = place;
+        for (const assets::Zone &z : model->zones) {
+            if (z.node >= 0 && z.node < (int)nodes.size() && nodes[z.node]) {
+                App::ZoneState zs;
+                zs.group = nodes[z.node];
+                zs.zone = z;
+                zs.fromWorld = glm::inverse(place->matrix() * z.toModel);
+                zs.mask = zs.group->mask();
+                zs.isectMask = zs.group->isectMask();
+                app.zones.push_back(zs);
+            }
+        }
+        if (!model->zones.empty()) {
+            std::printf("r4fly: %s: %zu zones (*PF ZONE_ABOX, ZONE_GBOX)\n", f.c_str(), model->zones.size());
+        }
+        // the routes of the SGI demos: the tours of the eye (HOST_RT), the traffic (a model on a route of its own)
+        for (const assets::Route &r : model->routes) {
+            if (r.points.size() < 2 || (!r.host && r.vehicle < 0)) {
+                continue;
+            }
+            Tour t;
+            t.name = r.name.empty() ? "route" : r.name;
+            if (r.pathSpeed) {
+                // a vehicle of a config of perfly: the speed of its path, reached with its acceleration
+                std::vector<Vec3> points;
+                for (const assets::RoutePoint &p : r.points) {
+                    points.push_back(p.position);
+                }
+                t.path.setPoints(points, r.closed);
+                t.path.speed = r.points[0].speed;
+                t.path.acceleration = r.acceleration;
+            } else {
+                std::vector<render::CameraPath::Waypoint> wp;
+                for (const assets::RoutePoint &p : r.points) {
+                    wp.push_back({p.position, p.speed, p.pitch, p.roll, p.wait});
+                }
+                t.path.setWaypoints(wp, r.closed);
+            }
+            t.place = place;
+            t.toPlace = r.toModel;
+            t.start = r.start;
+            t.smoothTime = r.smoothTime;
+            if (r.vehicle >= 0 && r.vehicle < (int)nodes.size()) {
+                t.vehicle = nodes[r.vehicle];
+                t.vehicleRest = t.vehicle->matrix();
+            }
+            t.traffic = !r.host;
+            t.line = makePathLine(renderer, t.path, t.name, t.traffic ? 0xff3080ffu : 0xff30d0ffu);
+            t.line->setMatrix(t.toPlace);
+            place->addChild(t.line);
+            std::printf("r4fly: %s: %s of %.0f units, %zu points, %s%s%s\n", f.c_str(), t.name.c_str(), t.path.length(), r.points.size(), t.traffic ? "traffic" : "a tour", t.vehicle ? " with a model" : "", t.start ? ", the start" : "");
+            if (t.start && !t.traffic) {
+                app.tour = (int)app.tours.size();
+            }
+            (t.traffic ? app.traffic : app.tours).push_back(std::move(t));
+        }
+        // the views saved in the file
+        const Mat4 toWorld = place->matrix() * node->matrix();
+        for (const assets::View &v : model->views) {
+            SavedView sv;
+            sv.name = files.size() > 1 ? f.substr(f.find_last_of("/\\") + 1) + ": " + v.name : v.name;
+            sv.eye = transformPoint(toWorld, v.eye);
+            sv.heading = v.heading;
+            sv.pitch = v.pitch;
+            app.views.push_back(sv);
+            if (v.start && !hasStart) {
+                hasStart = true;
+                start = sv;
+                startWalk = v.walk;
+            }
+        }
+        // the tether views of a config of perfly
+        if (!model->tethers.empty()) {
+            app.tetherViews = model->tethers;
+        }
         app.files.push_back(std::move(lf));
+    }
+
+    for (const auto &pf : pathFiles) {
+        Tour t;
+        t.name = pf.first.substr(pf.first.find_last_of("/\\") + 1);
+        if (app.files.empty() || !t.path.load(pf.first, &error) || t.path.empty()) {
+            const std::string why = app.files.empty() ? "no model for the path" : error;
+            std::fprintf(stderr, "r4fly: %s\n", why.c_str());
+            app.errors.push_back(t.name + ": " + why);
+            continue;
+        }
+        t.place = app.files[pf.second < 0 ? 0 : pf.second].place;
+        t.line = makePathLine(renderer, t.path, t.name, 0xff30d0ffu);
+        t.place->addChild(t.line);
+        std::printf("r4fly: %s: a tour of %.0f units, %s, at %.0f units a second\n", t.name.c_str(), t.path.length(), t.path.closed() ? "closed" : "open", t.path.speed);
+        app.tours.push_back(std::move(t));
+    }
+
+    // the vehicles: not the ground of the shadows; their SHADOW groups taken out of the models (shared by the vehicles of the same
+    // file) and put on the ground under each vehicle
+    std::vector<std::pair<scene::Node *, scene::Node *>> takenOut;
+    for (auto *list : {&app.tours, &app.traffic}) {
+        for (Tour &t : *list) {
+            if (!t.vehicle) {
+                continue;
+            }
+            t.vehicle->setIsectMask(~GROUND_ISECT);
+            scene::NodePtr shadow;
+            scene::Node *parent = nullptr;
+            if (!findShadow(*t.vehicle, Mat4(1.0f), shadow, parent, t.toShadow)) {
+                continue;
+            }
+            t.shadow = scene::make<scene::Group>();
+            t.shadow->setName(t.name + " shadow");
+            t.shadow->addChild(shadow);
+            t.shadow->setIsectMask(0);
+            t.place->addChild(t.shadow);
+            takenOut.push_back({parent, shadow.get()});
+        }
+    }
+    for (auto [parent, shadow] : takenOut) {
+        parent->removeChild(shadow);
     }
 
     app.boundsMarker = makeBoundsMarker(renderer);
@@ -430,6 +780,31 @@ int main(int argc, char **argv) {
 #endif
 
     app.resetView();
+    // the view of the start of a file (a config of perfly: -p, -e), on the ground in drive (-d)
+    if (hasStart) {
+        app.viewer.setMode(startWalk ? render::Viewer::Mode::WALK : render::Viewer::Mode::FLY);
+        app.viewer.place(start.eye, start.heading, start.pitch);
+    }
+    for (size_t i = 0; i < app.tours.size(); ++i) {
+        if (app.tours[i].name == tourName) {
+            app.tour = (int)i;
+            app.playTour(true);
+        }
+    }
+    if (savedView > 0 && savedView <= (int)app.views.size()) {
+        app.showView(app.views[savedView - 1]);
+    }
+    for (size_t i = 0; i < app.traffic.size(); ++i) {
+        if (app.traffic[i].name == tetherName) {
+            app.tether = (int)i;
+            app.viewer.setMode(render::Viewer::Mode::FLY);
+        }
+    }
+    for (size_t i = 0; i < app.tetherViews.size(); ++i) {
+        if (app.tetherViews[i].name == tetherViewName) {
+            app.tetherView = (int)i;
+        }
+    }
     app.viewInput.modeKey = SDL_SCANCODE_M; // v: the headset
     app.ui = std::make_unique<ui::Context>(*app.device);
 
@@ -519,7 +894,11 @@ int main(int argc, char **argv) {
                     }
                     break;
                 case SDLK_r:
+                    app.playTour(false);
                     app.resetView();
+                    break;
+                case SDLK_t:
+                    app.playTour(!app.touring);
                     break;
                 case SDLK_s:
                     if (app.viewer.mode() == render::Viewer::Mode::INSPECT) {
@@ -583,7 +962,19 @@ int main(int argc, char **argv) {
             app.viewInput.setViewport((int)(view.x * uiScale), (int)(view.y * uiScale), (int)(view.w * uiScale), (int)(view.h * uiScale));
             app.viewInput.keys = app.viewer.mode() != render::Viewer::Mode::INSPECT;
             app.viewInput.update(app.viewer, dt);
+            // the tours and the traffic
+            updateTours(app, dt);
+            app.animationTime += dt;
+            for (const auto &[node, an] : app.animated) {
+                node->setMatrix(assets::animatorMatrix(an, app.animationTime));
+            }
+            for (const std::vector<Tour> *list : {&app.tours, &app.traffic}) {
+                for (const Tour &t : *list) {
+                    t.line->setMask(app.showPaths ? ~0u : 0u);
+                }
+            }
             app.viewer.apply(app.camera, h > 0 ? (float)vw / h : 1);
+            updateZones(app, app.camera.position);
             // a click selects the node under the pointer, in the empty space deselects
             float cx;
             float cy;
@@ -725,6 +1116,7 @@ int main(int argc, char **argv) {
     for (auto &hand : hands) {
         hand.reset();
     }
+    aimLine.reset();
 #endif
 #ifdef R4FLY_AUDIO
     if (soundNode) {
@@ -736,6 +1128,10 @@ int main(int argc, char **argv) {
     app.ui.reset();
     app.selected = nullptr;
     app.boundsMarker.reset();
+    app.tours.clear();
+    app.traffic.clear();
+    app.animated.clear();
+    app.zones.clear();
     app.files.clear();
     app.models.reset();
     app.top.reset();

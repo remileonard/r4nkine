@@ -26,15 +26,19 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | libgobj | `.d` | the flight simulator (state bits, transforms, lit and colored sections) |
   | YAODL | `.ydl`, `.defs` | powerflip and flip (polygons, NURBS, textures, sphere maps) |
   | flip objects | `.bin` | flip |
-  | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates) |
-  | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures) |
-  | OpenFlight | `.flt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr` |
+  | IRIS Performer | `.pfb` | Mekton, perfly; versions 1 and 2 (scrambled coordinates), version 18 (Performer 2.x, its textures in `.pfi`) |
+  | perfly | `.path`, `.perfly` | the paths of the eye and of the vehicles; the config files of the demos (`r4fly data/town.perfly`: the town, its places, the Esprit, the truck and the blimp on their paths, the tether views) |
+  | SGI flight demos | `.ad` | the aircraft files: the model, its wings, elevators and gear at their joints, its stores (`r4fly f14.ad`) |
+  | Designer's Workbench | `.dwb` | the F-18 demo (encrypted textures); the older files with a color table (the Pitts) |
+  | OpenFlight | `.flt`, `.cflt` | 11, 12 and 14.2: palettes, subfaces, LOD, external references, `.attr` (wrap, point filters, the BLEND environment, detail textures); `.cflt`, the compressed OpenFlight of the SGI demos (the file names compressed by their beginning); the `*PF` routes (vehicles and paths of the eye), the `*PF` zones (`ZONE_ABOX`, `ZONE_GBOX`: groups shown as the eye is in a volume, in r4fly) and the saved views |
   | line drawings | `.gset` | the head-up display of Mekton |
+  | SuperViewer | `.sv` | the Flintstones car of the data of Performer, the X-29 (materials, textures, concave polygons, transparency) |
+  | Open Inventor | `.iv` | ASCII and binary, 1.0 to 2.1 (VertexProperty, NURBS surfaces and curves, planar texture coordinates): separators, DEF/USE, transforms, materials and bindings, the primitives, face, strip, line and point sets, textures; the engines Rotor, Pendulum and Shuttle move in r4fly |
   | glTF 2.0 | `.gltf`, `.glb` | today's assets (cgltf) |
   | the others | `.fbx`, `.dae`, `.3ds`, `.lwo`, `.ply`, `.stl`, `.x`, `.blend`, `.ac`, `.md2`... | every format of [Assimp](https://github.com/assimp/assimp) that R4nkine does not read itself (`assimp` feature) |
 
   The image formats are **SGI** (`.rgb`, `.rgba`, `.bw`, `.int`, `.inta`; RLE
-  or verbatim, 8 or 16 bits), **PPM/PGM**, the scrambled **5551E**
+  or verbatim, 8 or 16 bits), **PPM/PGM**, the Performer images **.pfi**, the scrambled **5551E**
   images of perfly.face, and **PNG, JPEG, BMP, TGA, GIF** (stb_image). Textures and external references are searched next
   to the model and in the search paths (`addSearchPath`, `-F` in r4fly).
   `r4/assets/upscale.h` enlarges the small textures of the old games once, at
@@ -89,7 +93,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
     node under the pointer; over a panel, the wheel scrolls it; in the
     headset: the sticks, the teleport and the grab of the models;
   - **left panel**: the camera (the mode, field of view, yaw, pitch and
-    roll, distance or speed and eye height, clip planes, front/side/top views), the lighting (headlight or a sun,
+    roll, distance or speed and eye height, clip planes, front/side/top views, the tours: a `.path` or the routes of an OpenFlight file, the eye behind the vehicle or on board, the traffic, the saved views, the eye tied to a vehicle with the tether views of a `.perfly`), the lighting (headlight or a sun,
     colors), the environment (background, fog), the rendering (filled or
     lines, textures, the state mask bit by bit), the culling (view frustum,
     freezing it to look at it from outside, LOD scale) and the
@@ -214,6 +218,7 @@ and distance in all of them):
 | `ui_panel` | `r4::ui`: a panel of perfly driving a box, with the color picker |
 | `town [file.flt]` | a walk in `data/openflight/ville_with_sky.flt` with the standard viewer (`r4/render/viewer.h`) in WALK: the eye follows the ground and the walls stop it (ISECT queries); left drag looks, double click goes there, W A S D (Z Q S D on AZERTY) move, Shift runs, F walks or flies, V the next mode (Inspect, Walk, Fly), R back to the start; the panel sets the mode |
 | `pick` | the ISECT queries: a ray from the eye through the pointer selects a cube in a pyramid of 100 cubes (a click); a laser shows the ray and a plate shows the normal of the face; the standard viewer in FLY (left drag turns, double click goes there, the wheel goes forward, V the next mode); Tab gives the mouse look of a game (the cross aims, Tab or Esc frees the mouse); `X` removes the selected cubes, `R` builds the pyramid again, `G` sets the mask of the query (the ground or not); the panel gives the hit, the hits along the ray and the time of the query |
+| `drive` | the app, ISECT and the rendering together: a car on a circuit, a small physics engine at a fixed step of 1/120 s (`r4::scene::FixedStep`; each car an APP callback, one `scene::app` a step) (a rigid body; 4 wheels, each an ISECT ray down for its suspension; tires with grip in a circle; drive, brakes, drag and downforce; a counter steer against a drift goes past the help that lowers the steering at a speed; a traction control; the pedals of the keyboard go down in 0.3 s; ISECT segments around the body against the walls). `drive Macau/macau.cflt` drives the F3 of the circuit of Macau of the SGI demos (not in this repository). Without a file, the town of `data/openflight` (`ville_with_sky.flt`): five cars of `voiture.flt` on its ring road, the route `ville_with_sky.path` beside it (a path of perfly: a circuit without a host route takes `circuit.path`); without the town, a ring of walls and box cars. `-car car.flt` gives the model of the cars: its wheels (the node `roues`) and its bounds give the shape of the physics. `-shadows`, or the box Shadows of the panel: the shadows of the sun (a map over 150 m of the view). Four other cars (car3 and car4 of Macau) race on the route, each with its pilot, in two lanes; the cars push each other. The instruments of the F3 simulator of Macau over the view (a second pass, orthographic): the speed, the rpm and its bar, the gear, the time of the lap (digits of seven segments: OpenFlight switches with masks) and the map with a mark for each car (DOF nodes). M: the auto pilot along the route of the circuit, or the driver (arrows, W A S D, a game controller); C: chase or cockpit; H: the instruments; R: back on the route; the panel gives the time of each part |
 | `cockpit` | `r4::raster`: a cockpit drawn on the CPU (radar, horizon, compass tape, readouts) over the scene, in 320x200 indexed pixels or up to 1280x800 in true colors; palette effects; a HUD in true colors at the size of the window; the radar as a screen standing in the scene; the post process on everything |
 
 `examples/common` holds what they share and is not R4nkine: an SDL2

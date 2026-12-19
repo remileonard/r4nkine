@@ -1,7 +1,9 @@
-// pfb_loader.cpp - the binary files of IRIS Performer (.pfb) versions 1 and 2 (scrambled coordinates), Z-up; port of src/mekton/pfb.c.
+// pfb_loader.cpp - the binary files of IRIS Performer (.pfb): versions 1 and 2 (scrambled coordinates), port of src/mekton/pfb.c,
+// and version 18 (Performer 2.x: a texture of 228 bytes, a gset of 40 words; its textures in .pfi); Z-up.
 // After the header, chunks of records referencing each other by their position in the chunks of their type; node 0 is the root.
 #include "r4/assets/model.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -243,10 +245,17 @@ void unscramble(std::vector<float> &f) {
     }
 }
 
+// a texture: its file and its wrap modes (word 9 all, 10 s, 11 t of the record; 1 repeat, 2 clamp)
+struct PTex {
+    std::string name;
+    bool clampS = false;
+    bool clampT = false;
+};
+
 struct File {
     int version = 1;
     std::vector<PMtl> mtl;
-    std::vector<std::string> tex;
+    std::vector<PTex> tex;
     std::vector<PGState> gstate;
     std::vector<PList> list[kListChunks];
     std::vector<PGSet> gset;
@@ -330,7 +339,9 @@ void readList(Reader &r, int type, PList &l, int version) {
     }
 }
 
-void readGSet(Reader &r, PGSet &g) {
+// words: the size of a record in the chunk (33 in the versions 1 and 2, 40 in the version 18); the words after the 33 are skipped
+void readGSet(Reader &r, PGSet &g, int words) {
+    const unsigned char *start = r.p;
     g.prim = r.i32();
     g.nprims = r.i32();
     g.lengths = r.i32();
@@ -354,6 +365,10 @@ void readGSet(Reader &r, PGSet &g) {
         r.f32();
     }
     r.i32();
+    if (words > 33) {
+        r.p = start;
+        r.skip(4L * words);
+    }
 }
 
 void readNode(Reader &r, PNode &nd) {
@@ -560,11 +575,18 @@ bool parse(const std::vector<unsigned char> &buf, File &f) {
             for (int i = 0; i < count && !r.error; i++) {
                 std::string name = r.name();
                 const unsigned char *body = r.p;
-                r.skip(224);
+                // 224 bytes in the versions 1 and 2, 228 after: the counts of the images and of the levels stay in place
+                const long size = f.version > 2 ? 228 : 224;
+                r.skip(size);
                 if (r.error) {
                     break;
                 }
-                Reader b{body + 0xd0, body + 224};
+                PTex t;
+                t.name = name;
+                Reader w{body + 40, body + size};
+                t.clampS = w.i32() == 2;
+                t.clampT = w.i32() == 2;
+                Reader b{body + 0xd0, body + size};
                 int nimages = b.i32();
                 b.i32();
                 int nlevels = b.i32();
@@ -574,7 +596,7 @@ bool parse(const std::vector<unsigned char> &buf, File &f) {
                 if (nlevels > 0) {
                     r.skip(8L * nlevels);
                 }
-                f.tex.push_back(name);
+                f.tex.push_back(t);
             }
             break;
         case CHUNK_GSTATES:
@@ -598,7 +620,7 @@ bool parse(const std::vector<unsigned char> &buf, File &f) {
         case CHUNK_GSETS:
             for (int i = 0; i < count && !r.error; i++) {
                 PGSet g;
-                readGSet(r, g);
+                readGSet(r, g, count > 0 ? std::max(33, bytes / 4 / count) : 33);
                 f.gset.push_back(g);
             }
             break;
@@ -631,17 +653,19 @@ struct Builder {
     File &f;
     Model &model;
     std::string dir;
-    std::map<std::string, int> images;
+    std::map<std::tuple<std::string, bool, bool>, int> images;  // file, clamp s, clamp t
     std::map<std::tuple<int, bool, bool, bool>, int> materials; // gstate, vcolors, lit, decal
     std::map<std::pair<int, bool>, int> meshes;                 // gset, decal
 
-    int image(const std::string &name) {
+    int image(const PTex &t) {
+        const std::string &name = t.name;
         if (name.empty()) {
             return -1;
         }
         size_t slash = name.find_last_of("/\\");
         std::string base = slash == std::string::npos ? name : name.substr(slash + 1);
-        auto it = images.find(base);
+        auto key = std::make_tuple(base, t.clampS, t.clampT);
+        auto it = images.find(key);
         if (it != images.end()) {
             return it->second;
         }
@@ -650,13 +674,16 @@ struct Builder {
         int index = -1;
         std::string found = findAsset(dir, name);
         if (!found.empty() && loadImage(found, img, &err)) {
+            // the sky and the borders of the terrain clamp: no seam from the other side of the image
+            img.clampS = t.clampS;
+            img.clampT = t.clampT;
             index = (int)model.images.size();
             model.images.push_back(std::move(img));
         }
         if (index < 0) {
             std::fprintf(stderr, "r4: pfb: texture %s not found\n", name.c_str());
         }
-        images[base] = index;
+        images[key] = index;
         return index;
     }
 
@@ -669,6 +696,7 @@ struct Builder {
             return it->second;
         }
         Material m;
+        m.textureModulatesEmission = true; // OpenGL 1
         m.name = "gstate " + std::to_string(gs);
         m.shading = lit ? Shading::PHONG : Shading::UNLIT;
         m.diffuse = {1, 1, 1, 1};

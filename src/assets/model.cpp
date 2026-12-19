@@ -8,6 +8,8 @@
 #include <map>
 #include <utility>
 #include <vector>
+
+#include <glm/gtc/quaternion.hpp>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -76,6 +78,33 @@ void Mesh::computeNormals(float creaseDegrees) {
     vertices = std::move(out);
 }
 
+Mat4 animatorMatrix(const Animator &a, double seconds) {
+    const double turns = a.speed * seconds;
+    // 0 at the rotation (translation) 0, 1 at the other end, smooth at the ends
+    const float swing = (float)(0.5 - 0.5 * std::cos(2 * 3.14159265358979 * turns));
+    switch (a.kind) {
+    case Animator::Kind::ROTOR:
+        return rotate(a.angle0 + (float)(2 * 3.14159265358979 * (turns - std::floor(turns))), a.axis0);
+    case Animator::Kind::PENDULUM: {
+        const glm::quat q0 = glm::angleAxis(a.angle0, normalize(a.axis0));
+        const glm::quat q1 = glm::angleAxis(a.angle1, normalize(a.axis1));
+        return glm::mat4_cast(glm::slerp(q0, q1, swing));
+    }
+    case Animator::Kind::SHUTTLE:
+        return translate(a.translation0 + (a.translation1 - a.translation0) * swing);
+    }
+    return Mat4(1.0f);
+}
+
+bool Zone::contains(Vec3 p) const {
+    for (const Vec4 &pl : planes) {
+        if (dot(Vec3(pl), p) + pl.w > 0) {
+            return false;
+        }
+    }
+    return !planes.empty();
+}
+
 Box Model::bounds() const {
     Box box;
     if (nodes.empty()) {
@@ -108,6 +137,91 @@ Box Model::bounds() const {
     return box;
 }
 
+// the matrix from the space of the children of node to the space of the model (the parent of the root)
+static Mat4 matrixUnder(const Model &model, int node) {
+    std::vector<int> parent(model.nodes.size(), -1);
+    for (int i = 0; i < (int)model.nodes.size(); i++) {
+        for (int c : model.nodes[i].children) {
+            if (c > 0 && c < (int)parent.size()) {
+                parent[c] = i;
+            }
+        }
+    }
+    Mat4 m(1.0f);
+    for (int n = node; n >= 0; n = parent[n]) {
+        m = model.nodes[n].local * m;
+    }
+    return m;
+}
+
+int appendModel(Model &into, const Model &from, int parent, const Mat4 &local) {
+    if (from.nodes.empty()) {
+        return -1;
+    }
+    const int images = (int)into.images.size();
+    const int materials = (int)into.materials.size();
+    const int meshes = (int)into.meshes.size();
+    const int nodes = (int)into.nodes.size();
+    for (const Image &i : from.images) {
+        into.images.push_back(i);
+    }
+    for (Material m : from.materials) {
+        for (int *i : {&m.diffuseImage, &m.emissiveImage, &m.normalImage, &m.metallicRoughnessImage, &m.occlusionImage, &m.detailImage, &m.indexImage}) {
+            if (*i >= 0) {
+                *i += images;
+            }
+        }
+        into.materials.push_back(m);
+    }
+    for (Mesh m : from.meshes) {
+        if (m.material >= 0) {
+            m.material += materials;
+        }
+        into.meshes.push_back(std::move(m));
+    }
+    for (Node n : from.nodes) {
+        for (int &m : n.meshes) {
+            m += meshes;
+        }
+        for (int &c : n.children) {
+            c += nodes;
+        }
+        into.nodes.push_back(std::move(n));
+    }
+    into.nodes[nodes].local = local * into.nodes[nodes].local;
+    if (parent >= 0 && parent < nodes) {
+        into.nodes[parent].children.push_back(nodes);
+    }
+    // from the space of from to the space of into
+    const Mat4 toInto = (parent >= 0 && parent < nodes ? matrixUnder(into, parent) : Mat4(1.0f)) * local;
+    for (Route r : from.routes) {
+        r.node = r.node >= 0 ? r.node + nodes : -1;
+        r.vehicle = r.vehicle >= 0 ? r.vehicle + nodes : -1;
+        r.toModel = toInto * r.toModel;
+        into.routes.push_back(r);
+    }
+    for (View v : from.views) {
+        const Vec3 d = transformVector(toInto, transformVector(axes::hprMatrix({v.heading, v.pitch, 0}), axes::kForward));
+        v.eye = transformPoint(toInto, v.eye);
+        v.heading = axes::headingOf(d);
+        v.pitch = axes::pitchOf(d);
+        into.views.push_back(v);
+    }
+    for (Animator a : from.animators) {
+        a.node = a.node >= 0 ? a.node + nodes : -1;
+        into.animators.push_back(a);
+    }
+    for (Zone z : from.zones) {
+        z.node = z.node >= 0 ? z.node + nodes : -1;
+        z.toModel = toInto * z.toModel;
+        into.zones.push_back(z);
+    }
+    for (const Tether &t : from.tethers) {
+        into.tethers.push_back(t);
+    }
+    return nodes;
+}
+
 static std::vector<std::string> &paths() {
     static std::vector<std::string> p;
     return p;
@@ -137,6 +251,32 @@ static bool fileExists(const std::string &p) {
     return true;
 }
 
+int markSky(Model &model) {
+    // the name of the file, its letters before its extension: sky, skydome, skybox, cloud or clouds (clouds.pfi, sky.int,
+    // cloud5.inta; not skyscraper.rgb)
+    auto isSky = [](const std::string &name) {
+        const size_t slash = name.find_last_of("/\\");
+        std::string stem;
+        for (size_t i = slash == std::string::npos ? 0 : slash + 1; i < name.size() && name[i] != '.'; i++) {
+            if (std::isalpha((unsigned char)name[i])) {
+                stem += (char)std::tolower((unsigned char)name[i]);
+            }
+        }
+        return stem == "sky" || stem == "skydome" || stem == "skybox" || stem == "cloud" || stem == "clouds";
+    };
+    int count = 0;
+    for (Material &m : model.materials) {
+        const bool sky = isSky(m.name) || (m.diffuseImage >= 0 && m.diffuseImage < (int)model.images.size() && isSky(model.images[m.diffuseImage].name));
+        if (sky) {
+            m.shading = Shading::UNLIT;
+            m.castShadows = false;
+            m.receiveShadows = false;
+            count++;
+        }
+    }
+    return count;
+}
+
 std::string findAsset(const std::string &dir, const std::string &name) {
     if (name.empty()) {
         return {};
@@ -149,6 +289,10 @@ std::string findAsset(const std::string &dir, const std::string &name) {
         if (fileExists(dir + name)) {
             return dir + name;
         }
+        // a path from the folder above (models/x.flt names texture/y.rgb, beside models/)
+        if (fileExists(dir + "../" + name)) {
+            return dir + "../" + name;
+        }
         for (const std::string &p : paths()) {
             if (fileExists(p + name)) {
                 return p + name;
@@ -157,6 +301,21 @@ std::string findAsset(const std::string &dir, const std::string &name) {
     }
     size_t s = name.find_last_of("/\\");
     std::string base = s == std::string::npos ? name : name.substr(s + 1);
+    // the ends of the path, from the longest: a database copied with its folders ("/DATABASE/town/texture/road.rgb" in
+    // town/texture/road.rgb, next to the file or above it, or on the search paths)
+    for (size_t i = name.find_first_of("/\\", 1); i != std::string::npos && i < s; i = name.find_first_of("/\\", i + 1)) {
+        const std::string tail = name.substr(i + 1);
+        for (const std::string &p : {dir + tail, dir + "../" + tail}) {
+            if (fileExists(p)) {
+                return p;
+            }
+        }
+        for (const std::string &p : paths()) {
+            if (fileExists(p + tail)) {
+                return p + tail;
+            }
+        }
+    }
     for (const std::string &p : {dir + base, dir + "../textures/" + base, dir + "textures/" + base, base}) {
         if (fileExists(p)) {
             return p;
@@ -184,7 +343,7 @@ static std::string extensionOf(const std::string &path) {
 }
 
 std::vector<std::string> modelExtensions() {
-    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "gltf", "glb"};
+    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "iv", "gltf", "glb", "ad", "perfly"};
     std::vector<std::string> all = own;
     for (const std::string &e : assimpExtensions()) {
         if (std::find(own.begin(), own.end(), e) == own.end()) {
@@ -217,8 +376,20 @@ std::shared_ptr<Model> loadModel(const std::string &path, std::string *error) {
     if (ext == "gset") {
         return loadGSet(path, error);
     }
-    if (ext == "flt") {
+    if (ext == "flt" || ext == "cflt") {
         return loadFLT(path, error);
+    }
+    if (ext == "sv") {
+        return loadSV(path, error);
+    }
+    if (ext == "iv") {
+        return loadInventor(path, error);
+    }
+    if (ext == "ad") {
+        return loadAircraft(path, error);
+    }
+    if (ext == "perfly") {
+        return loadPerfly(path, error);
     }
     if (ext == "gltf" || ext == "glb") {
         std::string why;
@@ -273,10 +444,11 @@ static bool loadSGI(const std::vector<uint8_t> &d, Image &img, std::string *erro
     int w = (int)be16(&d[6]);
     int h = (int)be16(&d[8]);
     int zs = (int)be16(&d[10]);
-    if (be16(&d[4]) < 3) {
+    // the dimension: 1 a row, 2 an image of one channel, 3 an image of zs channels
+    if (be16(&d[4]) < 2) {
         h = 1;
     }
-    if (be16(&d[4]) < 2) {
+    if (be16(&d[4]) < 3) {
         zs = 1;
     }
     if (w <= 0 || h <= 0 || zs <= 0 || zs > 4 || (bpc != 1 && bpc != 2)) {
@@ -479,6 +651,39 @@ static bool load5551E(const std::vector<uint8_t> &in, Image &img, std::string *e
     return true;
 }
 
+// Performer fast images (.pfi), the textures of the .pfb of Performer 2.x: a header of words (big-endian): the magic 0xdb0fdb00, a
+// version, the size of the header, the size of the data, then the width, the height, the depth and the components; the texels
+// interleaved, one byte for each component, the rows from the bottom; the levels of a mipmap (when there are) follow the first.
+static bool loadPFI(const std::vector<uint8_t> &d, Image &img, std::string *error) {
+    auto fail = [&](const char *why) {
+        if (error) {
+            *error = why;
+        }
+        return false;
+    };
+    if (d.size() < 32 || be32(&d[0]) != 0xdb0fdb00u) {
+        return fail("not a Performer image");
+    }
+    const uint32_t header = be32(&d[8]);
+    const uint32_t bytes = be32(&d[12]);
+    const uint32_t w = be32(&d[16]);
+    const uint32_t h = be32(&d[20]);
+    const uint32_t depth = be32(&d[24]);
+    const uint32_t comps = be32(&d[28]);
+    if (w == 0 || h == 0 || w > 16384 || h > 16384 || depth != 1 || comps < 1 || comps > 4) {
+        return fail("unsupported Performer image");
+    }
+    const size_t need = (size_t)w * h * comps;
+    if (header < 32 || bytes < need || header + need > d.size()) {
+        return fail("truncated Performer image");
+    }
+    img.width = (int)w;
+    img.height = (int)h;
+    img.channels = (int)comps;
+    img.pixels.assign(d.begin() + header, d.begin() + header + need);
+    return true;
+}
+
 bool decodeImageStb(const uint8_t *data, size_t size, Image &img, std::string *error);
 
 bool decodeImage(const uint8_t *data, size_t size, Image &img, std::string *error) {
@@ -490,6 +695,8 @@ bool decodeImage(const uint8_t *data, size_t size, Image &img, std::string *erro
         ok = loadPNM(d, img, error);
     } else if (size >= 3 && std::memcmp(data, "SEn", 3) == 0) {
         ok = load5551E(d, img, error);
+    } else if (size >= 4 && be32(data) == 0xdb0fdb00u) {
+        ok = loadPFI(d, img, error);
     } else {
         ok = decodeImageStb(data, size, img, error);
     }

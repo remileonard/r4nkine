@@ -38,6 +38,7 @@ struct MaterialInstance {
     gpu::TextureHandle normalTexture;
     gpu::TextureHandle metallicRoughnessTexture;
     gpu::TextureHandle occlusionTexture;
+    gpu::TextureHandle detailTexture;
     gpu::BufferHandle uniforms;
     uint32_t id = 0; // for sorting
 };
@@ -70,6 +71,8 @@ struct Environment {
     float fogStart = 100;
     float fogEnd = 1000;
     float time = 0; // seconds, for the animated textures
+    // multiplies the emission of the materials: 0 none, 1 as the files give it (the self-lit facades of the town of perfly)
+    float emission = 1;
     // what the PBR materials reflect (Material::roughness >= 0): a sky over the horizon, a ground under it, along the up axis
     Vec3 envSky{0.32f, 0.46f, 0.72f};
     Vec3 envHorizon{0.86f, 0.88f, 0.92f};
@@ -138,7 +141,8 @@ public:
     }
 
     // its parts for an Instancer: scene::collectParts(*upload(model))
-    scene::NodePtr upload(const assets::Model &model);
+    // nodes: the node of each node of the model, by its index (to animate one: a vehicle of a route)
+    scene::NodePtr upload(const assets::Model &model, std::vector<scene::NodePtr> *nodes = nullptr);
     std::shared_ptr<GpuMesh> uploadMesh(const assets::Mesh &mesh);
     // the textures of the material, by role, besides its diffuse texture and its index texture
     struct MaterialTextures {
@@ -146,6 +150,7 @@ public:
         gpu::TextureHandle normal;
         gpu::TextureHandle metallicRoughness;
         gpu::TextureHandle occlusion;
+        gpu::TextureHandle detail;
     };
     std::shared_ptr<MaterialInstance> createMaterial(const assets::Material &m, gpu::TextureHandle texture = {}, gpu::TextureHandle indexTexture = {}, const MaterialTextures &more = {});
     gpu::TextureHandle uploadImage(const assets::Image &image, bool mipmaps = true);
@@ -206,7 +211,10 @@ private:
     void addItem(const scene::Drawable &d, const Mat4 &world, Vec3 eye);
     // the matrices bulk_[first, first + count) of one drawable; depthAt: a point for the sort of the transparent items
     void addBulk(const scene::Drawable &d, uint32_t first, uint32_t count, Vec3 depthAt, Vec3 eye);
-    gpu::PipelineHandle pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements = false);
+    // depthOnly: the pipeline that writes only the depth (the pass of the decals)
+    gpu::PipelineHandle pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements = false, bool depthOnly = false);
+    // decalDepth: only the decals, by the pipelines that write only their depth
+    void drawItems(const std::vector<DrawItem> &items, bool decalDepth, const GpuMesh *&lastMesh, const MaterialInstance *&lastMaterial);
     void cullStatic(scene::Instancer &node, const Mat4 &world, Vec3 eye);
     bool createShaders();
     // false: no shadow

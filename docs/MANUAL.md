@@ -482,11 +482,20 @@ Each node has two callbacks:
 
 Set the callbacks with `setAppCallbacks`. Call `r4::scene::app` to run the traversal.
 
+A callback is any function of a node. Use a class with an `operator()`: the class keeps the data that the callback needs, and the graph calls the object as a function.
+
 ```cpp
+// the APP callback of the plane: its node follows the simulation
+struct PlaneStep {
+    Simulation *simulation;
+    void operator()(r4::scene::Node &node) const {
+        simulation->stepPlane();
+        node.setMatrix(simulation->planeMatrix());
+    }
+};
+
 auto plane = r4::scene::make<r4::scene::Group>();
-plane->setAppCallbacks([&](r4::scene::Node &node) {
-    node.setMatrix(state.planeMatrix());
-});
+plane->setAppCallbacks(PlaneStep{&simulation});
 
 r4::scene::app(*root);
 renderer.render(*root, camera, 0, 0, width, height);
@@ -499,6 +508,26 @@ decor->setAppMask(0);  // the callbacks of decor do not run
 ```
 
 The APP traversal does not use the mask of the camera. A node that the renderer does not draw can still change in the APP traversal.
+
+#### The fixed time step
+
+A simulation (physics, vehicles) must give the same result at all frame rates. Thus, it uses steps of a fixed length, not the time of the frame. `r4::scene::FixedStep` (`r4/scene/fixed_step.h`) adds the time of each frame to an accumulator. `advance` gives the number of whole steps to run. The time less than a step waits for the next frame.
+
+```cpp
+r4::scene::FixedStep fixedStep(1 / 120.0f); // 120 steps a second, 8 steps a frame at most
+
+while (running) {
+    const int steps = fixedStep.advance(frameSeconds);
+    for (int i = 0; i < steps; i++) {
+        r4::scene::app(*root); // one step of the simulation: the callbacks
+    }
+    renderer.render(*root, camera, 0, 0, width, height); // CULL and DRAW
+}
+```
+
+At 60 frames a second, there are two steps in each frame. When a frame is slow, `advance` gives 8 steps at most and drops the time that is late. The simulation then goes slower. It does not try to catch up, because more steps would make the next frames slower too. `alpha()` gives the part of a step that waits, from 0 to 1. Use it to draw a position between the last two steps.
+
+The example `drive` uses this structure. Each car has an APP callback that runs one step of its physics. The group of the cars has an `after` callback that pushes apart the cars that touch. The decor has an APP mask of 0, so the traversal does not go into it.
 
 ### 5.2 Culling and drawing
 
@@ -568,7 +597,9 @@ if (r4::scene::intersect(*root, r4::scene::ray(eye, forward, 100), hit, kPickMas
 }
 ```
 
-The example `pick` uses these queries. The ground height of the game does not use them yet (refer to [GAME_INTEGRATION.md](GAME_INTEGRATION.md)).
+The example `pick` uses these queries. The example `drive` uses them for a car: a ray down for the suspension of each wheel, and segments around the body for the walls, 1440 queries a second.
+
+The bit `assets::ISECT_SOLID` (1) marks what stops a body: the ground and the walls. A node of the model has an `isectMask`, which `Renderer::upload` gives to its scene node. An OpenFlight object with the comment `*PF NO_COLL` (decor that a vehicle goes through: buildings away from the road, trees, lamps) has not this bit, so a query with the mask `ISECT_SOLID` skips it. The ground height of the game does not use them yet (refer to [GAME_INTEGRATION.md](GAME_INTEGRATION.md)).
 
 ### 5.4 Trigger volumes
 
@@ -662,6 +693,11 @@ flowchart LR
 
 Each node refers to meshes by index. Each mesh refers to a material by index. The index is `-1` when the mesh has no material.
 
+A model can also have routes and views. Only the OpenFlight loader fills them (section 7.3):
+
+- `routes`: the paths of the vehicles and of the eye. A `Route` has a name, its points (`RoutePoint`: the position, the speed in meters a second, the pitch and the roll in degrees), the node of the route and its matrix in the model (`toModel`), the node of its vehicle (`vehicle`, `-1` if none), three flags: `host` (a path of the eye), `start` (the path at the start) and `closed` (the path loops), and `smoothTime` (the delay of the eye in the turns, in seconds). A point also has `wait`: the seconds of a stop there.
+- `views`: the views saved in the file. A `View` has a name, the eye, the heading, the pitch and the field of view.
+
 ### 7.2 Loading a model
 
 Call `loadModel`. The function chooses the loader from the extension of the file. The function returns a shared pointer to the model.
@@ -686,13 +722,46 @@ R4nkine has loaders for these formats:
 | libgobj, from the SGI flight simulator | `.d` | `loadGObj` |
 | YAODL, from powerflip and flip | `.ydl`, `.defs` | `loadYAODL` |
 | flip objects | `.bin` | `loadFlipBin` |
-| IRIS Performer, versions 1 and 2 | `.pfb` | `loadPFB` |
+| IRIS Performer, versions 1, 2 and 18 | `.pfb` | `loadPFB` |
 | Designer's Workbench | `.dwb` | `loadDWB` |
 | OpenFlight, versions 11, 12 and 14.2 | `.flt` | `loadFLT` |
+| Compressed OpenFlight of the SGI demos | `.cflt` | `loadFLT` |
+| SuperViewer of SGI | `.sv` | `loadSV` |
+| Open Inventor | `.iv` | `loadInventor` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
+| Aircraft files of the SGI flight demos | `.ad` | `loadAircraft` |
+| Config files of perfly (a scene) | `.perfly` | `loadPerfly` |
 
 Other formats use Assimp. Build with the option `R4_WITH_ASSIMP` to read them. Examples are FBX, COLLADA, 3DS, PLY and STL.
+
+A config file of perfly (`.perfly`) is a scene. It has one command on each line; `#` starts a comment, and a name with spaces is in quotes. `loadPerfly` reads these commands:
+
+| Command | In the model |
+| --- | --- |
+| `cmdline model` | A model of the scene. The models are at the root, as perfly loads them. Their units are the units of the positions. |
+| `cmdline -p x,y,z -e h,p,r` | The view of the start (`View::start`): its position, its heading and its pitch |
+| `cmdline -d` | The view of the start is on the ground (`View::walk`); `-f`: it flies |
+| `cmdline -F dirs` | Search paths, from the folder of the config (`.` is that folder). `loadPerfly` adds them to the search paths. |
+| `loc "Name" x y z h p r` | A place of the menu Reposition of perfly: a view (`Model::views`) |
+| `vehicle "Name" model path [x y z [h p r [scale]]]` | A model that moves on a path of perfly without end: a route (`Model::routes`) with the speed of its path (`Route::pathSpeed`, `Route::acceleration`). The numbers put the model in the standard orientation of a vehicle of perfly (X forward, Z up). |
+| `tetherview "Name" [x y z [h p r]]` | A view tied to a vehicle (`Model::tethers`): the eye at x y z in the frame of the vehicle (Y forward, Z up), turned by h p r from the way it goes |
+
+The other options of `cmdline` (`-E`, `-l`, `-g`, `-N`, `-L`...) are read and not used. A path with a speed below 0 (`speed -5 1000`) goes backward, the vehicle turned to the way it goes. `loadPerflyPath` and `parsePerflyPath` read a path of perfly (`.path`); `render::CameraPath::load` uses them.
+
+An aircraft file of the SGI flight demos (`.ad`) is a model. It has one command on each line. Its positions are in the units of the model, in the frame of the model: X forward, Y right, Z down. `loadAircraft` reads these commands:
+
+| Command | In the model |
+| --- | --- |
+| `MODELFILE f14/f14.flt` | The model, from the folder of the file or on the search paths |
+| `SWING node x y z ...` | A wing: the DOF node `node` is modeled about its joint; the loader moves it to x y z |
+| `PITCHROLL node x y z ...` | An elevator: the same |
+| `WHEEL node x y z ...` | A leg of the gear: the same |
+| `HARDPOINT x y z KIND model` | A store (`LRMISSILE missiles/phoenix.flt`): the model at x y z under the root of the aircraft |
+
+The loader turns the model from Z down to Z up. The parts stay at rest: the loader does not use the numbers after the joint (the limits of the parts). The other commands (`DATA`, `WINGTIP`, `ENGINE`) are read and not used. If a store model is not found, the loader prints a message and gives the aircraft without it.
+
+`appendModel` copies a model under a node of another model. The two loaders use it.
 
 An OBJ file without a `.mtl` can name its materials with these conventions. A `.mtl` always has priority.
 
@@ -704,6 +773,52 @@ An OBJ file without a `.mtl` can name its materials with these conventions. A `.
 The airframes of the module enhanced of libRealSpace use these conventions.
 
 An OpenFlight file can refer to other files. The loader finds these files with the search paths. Chapter 7.5 describes the search paths.
+
+A Designer's Workbench file (`.dwb`) of the F-18 demo gives a packed color for each polygon. An older file (`pitts.dwb`, 1993) gives an index in its color table: the color times 128 plus an intensity from 0 to 127. Its header has the up axis at a different place. The loader reads the two versions.
+
+In OpenGL 1 (`GL_MODULATE`), the texture multiplies the whole lit color, the emission too. A modern material (glTF) adds the emission after the texture. The loaders of the old formats (Performer, OpenFlight, Designer's Workbench, libgobj) set `Material::textureModulatesEmission`, so that an emissive textured face shows its picture fully lit: the street lamps of the town of perfly (an emission of 0.99, a texture of a lamp) are not white.
+
+The sky of the old databases is a model as the others (the plane of clouds of the town of perfly, the ring of the sky of Hong Kong): lit, it is dark under the sun, and it casts its shadow on all the scene. `markSky(model)` makes its materials unlit, without shadows cast or received: a material or a texture whose name (its letters before the extension) is `sky`, `skydome`, `skybox`, `cloud` or `clouds`. r4fly calls it on each file.
+
+The coordinates of an OpenFlight file are in the units of its header (meters, feet, inches, kilometers, nautical miles). The loader gives them in meters, as the loader of Performer: the root node of each file gets the scale. An external reference in feet in a database in meters has its true size.
+
+The subfaces of OpenFlight are decals (`Material::decal`). A subface of a subface has a higher `Material::decalLevel`: the renderer moves each level nearer to the eye than the level under it (a polygon offset of `-level`, `-4 * level`). Thus the marks on a taxiway do not fight with the taxiway, and the taxiway does not fight with the grass. A decal does not write the depth. The renderer draws the opaque items by layer: the bases first, then the decals by their level. Two decals of the same level that overlap (two textures on one base, or a face and its copy turned the other way) do not fight: the one drawn last is seen, as with the layers of Performer. After all the opaque items, the renderer draws the opaque decals again and writes only their depth. Thus a transparent item under a decal (the foot of a lamp post under a road mark) stays hidden.
+
+A transparent face of OpenFlight (a transparency, or a template mode that blends) is blended (`AlphaMode::BLEND`). As with the loaders of Performer, it writes the depth (`Material::blendDepthWrite`) and the texels of alpha 0 are dropped (`Material::alphaTest`). Thus a far face that is drawn after a near face does not paint over it. The buildings of Hong Kong use these faces.
+
+A texture of OpenFlight can have a `.attr` file next to it (`road.rgb.attr`). The loader reads these values from it:
+
+- The wrap of u and v: repeat or clamp (`Image::clampS`, `Image::clampT`).
+- The point filters: a minify or magnify filter of 0 sets `Image::nearestMin` or `Image::nearestMag`. The texels are then squares.
+- The magnify filters `ADD_DETAIL` (5) and `MODULATE_DETAIL` (6): the detail texture of the face (its record gives it next to the texture) becomes `Material::detailImage`. The detail is 16 times finer than the texture (`detailScale`), as the default level of SGI. It comes in when a texel of the texture covers more than 1 pixel on the screen, and it is complete at 16 pixels. `ADD_DETAIL` adds the grey of the detail minus 0.5 to the color; `MODULATE_DETAIL` multiplies the color by 2 x the grey (`detailModulate`). The sea of Hong Kong uses it.
+- The environment `BLEND`: it sets `Material::textureBlend`. The grey of the texture takes the color of the face to white, and the alpha of the texture multiplies the alpha. The sky of the SGI demos uses it. Other environments multiply the color by the texture.
+
+A `.cflt` file is an OpenFlight file whose file names are compressed by their beginning. A name that starts with n slashes (n of 2 or more) is in the folder of the database: the slashes stand for the path of the database on its machine, of n characters. In `hong_kong/hk_sgi_demo.cflt`, `////////////////////texture/road.rgb` (20 slashes for `/DATABASE/hong_kong/`) is `hong_kong/texture/road.rgb`. The folder of the database is the folder of the first file, also for the files that it refers to.
+
+The OpenFlight loader reads the routes of the SGI demos. These routes are comments that start with `*PF`:
+
+- On a group: `ROUTE` makes the group a route. `HOST_START` makes it the path of the eye at the start. `HOST_RT` also makes it a path of the eye. A route without a vehicle is a path of the eye too. `SMOOTH_TIME=` gives `smoothTime`.
+- On a face of one vertex: `UNITS= MPH` (or `KNOTS`, `KPH`, `MPS`, `FPS`), `SPEED`, `P` (pitch), `R` (roll), `STR` (straight) and `WAIT` (a stop, in seconds). The vertex is a point of the route, not a face. A value that is not given is the value of the point before, but for `WAIT`.
+- An external reference in the route group is the vehicle of the route.
+- On an object: `ZONE_ABOX` or `ZONE_GBOX`, with `SWITCH_ON` or `SWITCH_OFF`, makes the object a zone (`Model::zones`), as the loader of Intersim. The object is not drawn and is not hit. Its faces give a volume in the space of its group (its parent): a box along the axes of the group (ABOX), or the planes of its faces (GBOX, or an ABOX that the matrix of the object turns). `Zone::contains` tells if a point of the space of the group is in the volume, and `Zone::toModel` goes from the space of the group to the space of the model. At each frame, before the culling, r4fly does as cperfly: with `SWITCH_ON`, the group is drawn only while the eye is in the volume; with `SWITCH_OFF`, only while the eye is out. A group that is not drawn is not hit by the queries either. A program that does not test the zones shows all the groups. Hong Kong uses them: near the terminals of the airport, the detailed terminal; away from them, a simple one.
+
+The loader also reads the eyepoint palette (version 14.2) of the top file into `views`.
+
+A switch of OpenFlight has masks: each mask shows a set of its children (a digit of seven segments has a mask for each figure). The loader gives them in `Node::switchMasks` (`switchWords` words for each mask, the bit i for the child i) and the mask of the file in `switchValue`. `scene::Switch::setMasks` keeps them, and the value of the switch is then a mask. A DOF of OpenFlight is a group: a program finds it by its name and moves it (the marks of the map of `drive`).
+
+A group whose name starts with `templat` is not shown: it holds the drawings that the modeler put around the model (the 747 of Hong Kong has one).
+
+A SuperViewer file (`.sv`, the Flintstones car of the data of Performer, the X-29) is text: materials (ambient, diffuse, specular, shininess, emission) and textures (an id and an SGI image) by number, then `model NAME` ... `endmodel` blocks, each a node. In a block, these commands apply to the polygons that follow them: `material N`, `texture N`, `backface on` (the back faces are shown; without it, a polygon is seen from its front only) and `transparent 1` (the material is half transparent). A `backface` command before the first model applies to all the models. `trans_init x y z` moves the model. The polygons are `poly3dn N [textured]` (x y z, the normal, u v) or `poly3d N`. The loader cuts each polygon into triangles by ears in its plane, so the concave polygons (`concave`) are correct. The loader does not read the lights, the viewer settings and `environment_map`.
+
+An Open Inventor file (`.iv`, ASCII or binary, versions 1.0 to 2.1) is a tree of nodes. A node changes the state for the nodes after it, and a `Separator` keeps its changes inside. DEF and USE share a node. The loader reads these nodes:
+
+- The groups: `Separator`, `Group`, `TransformSeparator`, `Switch`, `LOD`, `LevelOfDetail` (its first child), `Array`, `MultipleCopy`, `File` (another file).
+- The transforms: `Transform`, `Translation`, `Rotation`, `RotationXYZ`, `Scale`, `MatrixTransform`, `Units`. Each transform starts a node of the model.
+- The engines `Rotor`, `Pendulum` and `Shuttle`: a node that moves, in `Model::animators`. `animatorMatrix(animator, seconds)` gives the matrix of its node. r4fly moves these nodes at each frame.
+- The properties: `Material`, `BaseColor`, `MaterialBinding`, `NormalBinding`, `LightModel` (`BASE_COLOR` is unlit), `ShapeHints` (the vertex order, `SOLID`, the crease angle), `Complexity`, `DrawStyle` (`INVISIBLE`), `Coordinate3`, `Coordinate4`, `Normal`, `TextureCoordinate2`, `Texture2` (a file, or an image in the file), `VertexProperty` (Inventor 2.1: the vertices, normals, texture coordinates and colors of a shape, in its field `vertexProperty`), `TextureCoordinatePlane` (the texture coordinates along two directions), `TextureCoordinateEnvironment` (a sphere map), `TextureCoordinateDefault`.
+- The shapes: `Cube`, `Sphere`, `Cylinder`, `Cone`, `IndexedFaceSet`, `FaceSet`, `TriangleStripSet`, `IndexedTriangleStripSet`, `QuadMesh`, `IndexedLineSet`, `LineSet`, `PointSet`, `NurbsSurface` and `NurbsCurve` (with `Coordinate3`, or `Coordinate4` for a rational NURBS). The loader cuts a NURBS surface into a grid of triangles. It reads the trimming profiles (`NurbsProfile`, `LinearProfile`), but does not apply them.
+
+The loader skips the lights, the cameras and the text. A binary file does not give the types of its values: the loader knows the fields of the nodes above. A binary file with a node that it does not know gives an error that names the field.
 
 The glTF loader reads glTF 2.0. A glTF 1.0 file (2015 to 2017, with the shaders and the techniques of WebGL) goes to Assimp when R4nkine has it (`R4_WITH_ASSIMP`). Without Assimp, the loader gives an error: use the glTF 2.0 version of the file.
 
@@ -743,15 +858,15 @@ if (r4::assets::loadImage("wall.png", image, &error)) {
 }
 ```
 
-The library reads these image formats: SGI, PPM, PGM, PNG, JPEG, BMP, TGA and GIF. It also reads the scrambled 5551E images of perfly.
+The library reads these image formats: SGI, PPM, PGM, PNG, JPEG, BMP, TGA and GIF. It also reads the scrambled 5551E images of perfly, and the Performer images `.pfi` (the textures of the `.pfb` files of Performer 2.x: RGB or RGBA, one byte for each component, the rows from the bottom).
 
 ### 7.5 Search paths
 
 A model can refer to other files. For example, a model refers to its textures. The library searches for these files in this order:
 
-1. The folder of the model.
-2. The folders next to it, named `../textures` and `textures`.
-3. The search paths that the program adds.
+1. The path as it is given: next to the model, and in the search paths for a relative path.
+2. The ends of the path, from the longest: next to the model, in the folder above it, and in the search paths. Thus, the absolute paths of a database (`/DATABASE/hong_kong/texture/road.rgb`) are found in a copy of its folders (`hong_kong/texture/road.rgb`, next to `hong_kong/hk_sgi_demo.cflt` or next to `hong_kong/models/`).
+3. The name of the file: in the folder of the model, in the folders next to it named `../textures` and `textures`, and in the search paths that the program adds.
 
 Add a search path with `addSearchPath`:
 
@@ -801,6 +916,8 @@ Call `upload` to send a model to the GPU. The function returns a node. Add the n
 auto node = renderer.upload(*model);
 root->addChild(node);
 ```
+
+The second argument of `upload` gets the scene node of each model node, at the same index. A program moves the vehicle of a route with `nodes[route.vehicle]`.
 
 To upload only a part of a model, use these methods:
 
@@ -1337,7 +1454,22 @@ session->setOrigin(viewer.trackingOrigin());
 
 `aiming()` and `aim()` give the ray of the teleport, so that the program can show it.
 
-### 13.5 The orbit camera
+### 13.5 Paths of the eye
+
+The class `r4::render::CameraPath` (`r4/render/camera_path.h`) reads the paths of perfly (`.path`, for example `perfly -A town.flt,tour.path,Tour`). A path is a text file with one command on each line:
+
+| Command | Function |
+| --- | --- |
+| `speed V A` | The speed V in units a second, reached with the acceleration A. A speed below 0 goes backward along the path |
+| `line x0 y0 z0 x1 y1 z1` | A straight line |
+| `fillet R` | An arc of radius R between the line before and the line after |
+| `close` | The path loops: the end goes back to the start |
+
+`sample(s, point, direction)` gives the point and the direction at a distance along the path. `advance(s, v, dt)` moves the distance and the speed by a time step. A program puts the eye on the point with `Viewer::setEye`, and turns it to the direction with `Viewer::setAngles`.
+
+`setWaypoints(points, closed)` makes a path from the points of a route (`Waypoint`: the position, the speed, the pitch, the roll and the wait). Each point has its speed: `advance` uses the speed at the distance, at least 1 unit a second, so that a point of speed 0 is reached. With its argument `pause`, `advance` stops on a point that has a wait for that time. `at(s)` gives a `Sample`: the point, the direction, the speed, the pitch and the roll, interpolated between the points.
+
+### 13.6 The orbit camera
 
 The class `r4::render::Orbit` turns a camera around a point. The user moves the view with the mouse. The orbit uses the same method as the trackball of perfly.
 
@@ -1391,7 +1523,7 @@ r4fly -F pftown:pftexture:pfmodel pftown/town.flt
 
 ### 15.2 Mouse and keys
 
-The view is the standard viewer (section 13). It starts in `INSPECT`. The panel **Camera** or the key `m` selects `WALK` or `FLY`. In `WALK` and `FLY`, the eye height, the speed and the body are in meters of the first file: r4fly scales each file to a radius of 1, and takes its units as meters.
+The view is the standard viewer (section 13). It starts in `INSPECT`. The panel **Camera** or the key `m` selects `WALK` or `FLY`. The world is in meters, at its true size. The first file stays where it is; the other files are put side by side on its right, without a change of scale. In `WALK` and `FLY`, the eye height (1.7 m), the speed (4 m/s) and the body are in meters, and so are the scale of virtual reality and the reach of the shadows (at most 200 m). OpenFlight files give their units, and the loader converts them to meters. glTF files are in meters. For a format without a unit (OBJ, Inventor, pfb...), `-unit M` gives the meters of one unit.
 
 | Input | Action |
 | --- | --- |
@@ -1408,6 +1540,7 @@ The view is the standard viewer (section 13). It starts in `INSPECT`. The panel 
 | `s` (`INSPECT`) | Shows or hides the statistics |
 | W A S D, Space, C, arrows (`WALK`, `FLY`) | Move, go up and down, turn. Shift runs. |
 | `r`, `h` | Resets the view |
+| `t` | Flies the tour (a `.path` file or a route of the file) or stops it |
 | `v` | Starts or stops virtual reality |
 | Escape | Quits |
 
@@ -1429,17 +1562,28 @@ These options are available:
 | `-stats` | Shows the statistics |
 | `-view` | Sets the start view |
 | `-state` | Sets the state mask of the models |
+| `-unit M` | Sets the meters of one unit of the files after it, for the formats without a unit (default 1) |
 | `-frames N` | Stops after N frames |
 | `-snap file` | Saves one frame to a file |
 | `-core` | Asks for a core OpenGL context |
 | `-vr` | Starts in virtual reality, when R4nkine is built with it |
+| `-tour NAME` | Flies the tour NAME at the start (`r4fly -tour Host_RT hk_sgi_demo.cflt`) |
+| `-board` | Puts the eye on board the vehicle of the tour, not behind it |
+| `-saved N` | Shows the saved view N (from 1) at the start |
+| `-tether NAME` | Ties the eye to the model NAME of the traffic at the start |
+| `-tetherview NAME` | Uses the tether view NAME (`-tetherview "From Above"`) |
+| `file.path` | A path of the eye of perfly over the file before it on the command line (`r4fly town.pfb tour.path`). The key `t` or the panel **Camera** flies the tour. |
+| `file.perfly` | A config file of perfly (`r4fly data/town.perfly`): a scene and its demo. Refer to chapter 7.3. |
+| `file.ad` | An aircraft file of the SGI flight demos (`r4fly f14.ad`): its model with its moving parts in place. Refer to chapter 7.3. |
+
+A config file of perfly (`.perfly`) and an aircraft file (`.ad`) are models. Chapter 7.3 gives their commands. In the panel **Camera**, the menu **Tether** ties the eye to a vehicle, and the menu **Tether View** selects a tether view. Without tether views, the eye is behind the vehicle. The view of the start (`-p`, `-e`) is the first view of r4fly, in WALK with `-d`.
 
 ### 15.4 Panels
 
 The left panel has these sections:
 
-- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views.
-- **Lighting** sets the light and its color.
+- **Camera** sets the mode (`INSPECT`, `WALK`, `FLY`), the field of view, the angles, the distance (`INSPECT`) or the speed and the eye height (`WALK`, `FLY`), the clip planes and the standard views. It also has the tours: the menu of the tours, **Fly** or **Stop**, the speed, the lines of the paths, the eye behind the model of the tour or on board, the traffic (the routes that are not paths of the eye: their models move on their routes), and the buttons of the views saved in the file. The group `SHADOW` of the model of a route (a flat shape under the wheels) goes on the ground under the model at each frame: a ray of ISECT finds the ground, and the shadow turns to the heading of the model.
+- **Lighting** sets the light and its color, and **Emission**: it multiplies the emission of all the materials (0 none, 1 as the files give it; `Environment::emission`). The town of perfly makes its facades and the canopy of its gas station self-lit: a lower emission shows them lit by the sun.
 - **Environment** sets the background and the fog.
 - **Rendering** sets the lines, the textures and the state mask.
 - **Culling** sets the frustum culling, the freezing of the culling and the LOD scale.

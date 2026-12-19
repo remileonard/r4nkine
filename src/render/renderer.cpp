@@ -30,7 +30,7 @@ struct FrameBlock {
     float lightViewProj[16]; // world to the shadow map
     float shadowParams[4];   // enabled, normal offset (world), depth bias, strength of the unlit
     float shadowParams2[4];  // a texel of the map (uv)
-    float time[4];           // seconds
+    float time[4];           // seconds, the scale of the emission
     float envSky[4];         // the environment of the PBR materials
     float envHorizon[4];
     float envGround[4];
@@ -54,10 +54,10 @@ struct MaterialBlock {
     float flags3[4]; // receives the shadows, drawn over the face of the same depth, index atlas columns and rows
     float textureMean[4];
     float animation[4]; // frames, frames per second, out of the fog
-    float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none)
+    float pbr[4];       // metallic, roughness (< 0: not a PBR material), scale of the normal map (0: none), the texture modulates the emission (1)
     float pbr2[4];      // metallic-roughness texture (1: there), strength of the occlusion texture (0: none)
     float effect[4];    // uv scroll by second (u, v), distances of the fade (start, end)
-    float effect2[4];   // multiply (1)
+    float effect2[4];   // multiply (1), texture blend (1), detail (1 add, 2 modulate), detail scale
 };
 
 // the matrix of a placement in the vertex shader, as Instancer::matrixOf, grown by drawUp.w
@@ -197,6 +197,7 @@ uniform sampler2D emissiveMap;
 uniform sampler2D normalMap;
 uniform sampler2D metallicRoughnessMap;
 uniform sampler2D occlusionMap;
+uniform sampler2D detailMap;
 in vec4 vShadow;
 in vec3 vNormal;
 in vec3 vPosition;
@@ -210,7 +211,9 @@ vec3 seenNormal() {
         return normalize(faceDirection);
     }
     vec3 n = normalize(vNormal);
-    if (dot(faceDirection, faceDirection) > 0.0 && dot(n, faceDirection) < 0.0) {
+    // the normal of the vertices turned to the eye when it clearly faces away; a normal along the face (a lattice of quads with
+    // the normals up) keeps its way, else its sign would change from a pixel to the next
+    if (dot(faceDirection, faceDirection) > 0.0 && dot(n, normalize(faceDirection)) < -0.05) {
         n = -n;
     }
     return n;
@@ -372,13 +375,26 @@ void main() {
         fragColor = vec4(fogged(base.rgb), base.a);
         return;
     }
-    if (flags.x > 0.5 && options.x > 0.5) {
-        base *= texture(diffuseMap, uv);
-    } else if (flags.x > 0.5) {
-        base *= textureMean;
-    }
     if (flags.z > 0.5) {
         base *= vColor;
+    }
+    vec3 texel = vec3(1.0);
+    if (flags.x > 0.5) {
+        vec4 t = options.x > 0.5 ? texture(diffuseMap, uv) : textureMean;
+        texel = effect2.y > 0.5 ? vec3(1.0) : t.rgb;
+        if (effect2.y > 0.5) {
+            base = vec4(mix(base.rgb, vec3(1.0), t.r), base.a * t.a);
+        } else {
+            base *= t;
+        }
+        if (effect2.z > 0.5 && options.x > 0.5) {
+            // the detail comes in from 1 to 16 pixels a texel
+            vec2 st = uv * vec2(textureSize(diffuseMap, 0));
+            float lod = 0.5 * log2(max(max(dot(dFdx(st), dFdx(st)), dot(dFdy(st), dFdy(st))), 1e-12));
+            float f = clamp(-lod / 4.0, 0.0, 1.0);
+            vec3 d = texture(detailMap, uv * effect2.w).rgb;
+            base.rgb = effect2.z < 1.5 ? clamp(base.rgb + f * (d - 0.5), 0.0, 1.0) : base.rgb * mix(vec3(1.0), 2.0 * d, f);
+        }
     }
     if (flags.y > 0.0 && base.a < flags.y) {
         discard;
@@ -396,7 +412,7 @@ void main() {
         }
         vec3 l = lightDirection.xyz;
         vec3 v = normalize(-vPosition);
-        vec3 glow = emissive.rgb * texture(emissiveMap, uv).rgb;
+        vec3 glow = emissive.rgb * texture(emissiveMap, uv).rgb * (pbr.w > 0.5 ? texel : vec3(1.0)) * time.y;
         float nl = max(dot(n, l), 0.0) * shadow;
         float spec = 0.0;
         if (nl > 0.0 && specular.w > 0.0) {
@@ -564,6 +580,11 @@ bool facesInward(const assets::Mesh &mesh) {
     return count > 0 && sum / (double)count > 0.5;
 }
 
+// the opaque items are drawn by layer: the bases (0), then the decals by their level
+int decalLayer(const MaterialInstance &m) {
+    return m.params.decal && !m.params.depthEqual ? std::clamp(m.params.decalLevel, 1, 7) : 0;
+}
+
 } // namespace
 
 Renderer::Renderer(gpu::Device &device) : device_(device) {
@@ -603,7 +624,7 @@ bool Renderer::createShaders() {
     d.vertex = kVertexShader;
     d.fragment = kFragmentShader;
     d.uniformBlocks = {{"Frame", FRAME_SLOT}, {"Material", MATERIAL_SLOT}};
-    d.samplers = {{"diffuseMap", 0}, {"shadowMap", 1}, {"indexMap", 2}, {"emissiveMap", 3}, {"normalMap", 4}, {"metallicRoughnessMap", 5}, {"occlusionMap", 6}};
+    d.samplers = {{"diffuseMap", 0}, {"shadowMap", 1}, {"indexMap", 2}, {"emissiveMap", 3}, {"normalMap", 4}, {"metallicRoughnessMap", 5}, {"occlusionMap", 6}, {"detailMap", 7}};
     d.debugName = "phong";
     shader_ = device_.createShader(d);
     if (!shader_) {
@@ -646,14 +667,14 @@ bool Renderer::createShaders() {
     return true;
 }
 
-gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements) {
+gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::Primitive primitive, bool placements, bool depthOnly) {
     const assets::Material &m = mat.params;
     // the discards of the shader: the alpha test, and the layers on a face that are not drawn without textures
     const bool discards = m.alpha == assets::AlphaMode::MASK || m.alphaTest > 0 || m.depthEqual || mat.indexTexture || !opaqueShader_;
     bool blend = m.alpha == assets::AlphaMode::BLEND;
     bool additive = m.alpha == assets::AlphaMode::ADDITIVE;
     bool multiply = m.alpha == assets::AlphaMode::MULTIPLY;
-    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u);
+    uint32_t key = (blend ? 1u : 0u) | (additive ? 32u : 0u) | (multiply ? 1u << 19 : 0u) | (m.depthEqual ? 64u : 0u) | (m.blendDepthWrite ? 128u : 0u) | (m.doubleSided ? 2u : 0u) | (wireframe_ ? 4u : 0u) | (m.depthWrite ? 0u : 8u) | (m.decal ? 16u : 0u) | (m.decal ? (uint32_t)std::clamp(m.decalLevel, 1, 7) << 20 : 0u) | (uint32_t)primitive << 8 | (m.depthTest ? 0u : 1u << 16) | (discards ? 1u << 17 : 0u) | (placements ? 1u << 18 : 0u) | (depthOnly ? 1u << 23 : 0u);
     auto it = pipelines_.find(key);
     if (it != pipelines_.end()) {
         return it->second;
@@ -665,7 +686,9 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
     bool tris = primitive == assets::Primitive::TRIANGLES;
     d.cull = m.doubleSided || wireframe_ || !tris ? gpu::CullMode::NONE : gpu::CullMode::BACK;
     d.blend = blend ? gpu::BlendMode::ALPHA : additive ? gpu::BlendMode::ADDITIVE : multiply ? gpu::BlendMode::MODULATE : gpu::BlendMode::NONE;
-    d.depthWrite = (!blend || m.blendDepthWrite) && !multiply && m.depthWrite;
+    // a decal does not write the depth: its base did; the decals over one base are drawn in order (decalLevel, then the sort)
+    // and the last one is seen, as the layers of Performer, instead of fighting at the same depth
+    d.depthWrite = (!blend || m.blendDepthWrite) && !multiply && m.depthWrite && !(m.decal && !m.depthEqual);
     if (m.depthEqual) {
         d.depthCompare = gpu::CompareOp::EQUAL;
     }
@@ -673,9 +696,16 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
         d.depthCompare = gpu::CompareOp::ALWAYS;
     }
     d.wireframe = wireframe_ && tris;
+    if (depthOnly) {
+        d.blend = gpu::BlendMode::NONE;
+        d.colorWrite = false;
+        d.depthWrite = true;
+    }
     if (m.decal && !m.depthEqual) {
-        d.polygonOffsetFactor = -1;
-        d.polygonOffsetUnits = -2;
+        // each level over the one under it
+        const float level = (float)std::clamp(m.decalLevel, 1, 7);
+        d.polygonOffsetFactor = -level;
+        d.polygonOffsetUnits = -4 * level;
     }
     gpu::PipelineHandle p = device_.createPipeline(d);
     pipelines_[key] = p;
@@ -693,6 +723,8 @@ gpu::TextureHandle Renderer::uploadImage(const assets::Image &image, bool mipmap
     d.wrapS = image.clampS ? gpu::Wrap::CLAMP : gpu::Wrap::REPEAT;
     d.wrapT = image.clampT ? gpu::Wrap::CLAMP : gpu::Wrap::REPEAT;
     d.anisotropy = options_.anisotropy;
+    d.magFilter = image.nearestMag ? gpu::Filter::NEAREST : gpu::Filter::LINEAR;
+    d.minFilter = image.nearestMin ? gpu::Filter::NEAREST : gpu::Filter::LINEAR;
     std::vector<uint8_t> rgba;
     const void *pixels = image.pixels.data();
     switch (image.channels) {
@@ -762,6 +794,7 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     m->normalTexture = more.normal;
     m->metallicRoughnessTexture = more.metallicRoughness;
     m->occlusionTexture = more.occlusion;
+    m->detailTexture = more.detail;
     m->id = nextMaterialId_++;
     MaterialBlock b{};
     b.diffuse[0] = p.diffuse.x;
@@ -797,6 +830,7 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.pbr[0] = p.metallic;
     b.pbr[1] = p.roughness;
     b.pbr[2] = more.normal ? p.normalScale : 0.0f;
+    b.pbr[3] = p.textureModulatesEmission ? 1.0f : 0.0f;
     b.pbr2[0] = more.metallicRoughness ? 1.0f : 0.0f;
     b.pbr2[1] = more.occlusion ? p.occlusionStrength : 0.0f;
     b.effect[0] = p.uvScroll.x;
@@ -804,11 +838,14 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.effect[2] = p.fadeStart;
     b.effect[3] = p.fadeEnd;
     b.effect2[0] = p.alpha == assets::AlphaMode::MULTIPLY ? 1.0f : 0.0f;
+    b.effect2[1] = p.textureBlend ? 1.0f : 0.0f;
+    b.effect2[2] = more.detail ? (p.detailModulate ? 2.0f : 1.0f) : 0.0f;
+    b.effect2[3] = p.detailScale;
     m->uniforms = device_.createBuffer(gpu::BufferUsage::UNIFORM, &b, sizeof b, false);
     return m;
 }
 
-scene::NodePtr Renderer::upload(const assets::Model &model) {
+scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::NodePtr> *out) {
     std::vector<gpu::TextureHandle> textures(model.images.size());
     for (size_t i = 0; i < model.images.size(); i++) {
         textures[i] = uploadImage(model.images[i], model.images[i].mipmaps);
@@ -825,6 +862,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model) {
         more.normal = textureOf(m.normalImage);
         more.metallicRoughness = textureOf(m.metallicRoughnessImage);
         more.occlusion = textureOf(m.occlusionImage);
+        more.detail = textureOf(m.detailImage);
         materials.push_back(createMaterial(m, texture, indexTexture, more));
     }
     std::vector<std::shared_ptr<GpuMesh>> meshes;
@@ -839,6 +877,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model) {
         if (n.kind == assets::NodeKind::SWITCH) {
             auto sw = scene::make<scene::Switch>();
             sw->setValue(n.switchValue == -1 ? scene::Switch::kAll : n.switchValue < -1 ? scene::Switch::kNone : n.switchValue);
+            sw->setMasks(n.switchMasks, n.switchWords);
             node = sw;
         } else if (n.kind == assets::NodeKind::LOD) {
             auto lod = scene::make<scene::LOD>();
@@ -867,6 +906,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model) {
         node->setName(n.name);
         node->setMatrix(n.local);
         node->setMask(n.mask);
+        node->setIsectMask(n.isectMask);
         nodes[i] = node;
     }
     for (size_t i = 0; i < model.nodes.size(); i++) {
@@ -875,6 +915,9 @@ scene::NodePtr Renderer::upload(const assets::Model &model) {
                 nodes[i]->addChild(nodes[c]);
             }
         }
+    }
+    if (out) {
+        *out = nodes;
     }
     if (nodes.empty()) {
         return scene::make<scene::Group>();
@@ -1184,11 +1227,13 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     auto t1 = clock::now();
     if (options_.sortByState) {
         std::sort(opaque_.begin(), opaque_.end(), [](const DrawItem &a, const DrawItem &b) {
-            return a.order != b.order ? a.order < b.order : a.key < b.key;
+            const int la = decalLayer(*a.material);
+            const int lb = decalLayer(*b.material);
+            return a.order != b.order ? a.order < b.order : la != lb ? la < lb : a.key < b.key;
         });
     } else {
         std::stable_sort(opaque_.begin(), opaque_.end(), [](const DrawItem &a, const DrawItem &b) {
-            return a.order < b.order;
+            return a.order != b.order ? a.order < b.order : decalLayer(*a.material) < decalLayer(*b.material);
         });
     }
     for (DrawItem &it : transparent_) {
@@ -1214,7 +1259,9 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
         RenderStats keep = stats_;
         cull(root, Mat4(1.0f), true, Frustum::fromMatrix(lightViewProj), false, cam.mask & options_.shadowMask, cullEye_);
         stats_ = keep;
-        // a mesh whose box holds all the area of the shadows (a sky, a dome) is around everything: its shadow would cover it all
+        // a mesh whose box covers all the area of the shadows across (X and Y) and rises above it (a sky box, a dome, a lid over
+        // the scene) is around everything: its shadow would cover it all. Its sides can go down to the ground or under it (the sky
+        // of Macau). A terrain of one mesh stays under the top of the area: it keeps its shadows.
         const Sphere area = shadowArea_;
         auto surrounds = [&area](const DrawItem &it) {
             const Box &b = it.mesh->box;
@@ -1225,8 +1272,9 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
             for (int k = 0; k < 8; k++) {
                 w.extend(transformPoint(it.world, {k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z}));
             }
-            const Vec3 r(area.radius);
-            return all(lessThanEqual(w.min, area.center - r)) && all(greaterThanEqual(w.max, area.center + r));
+            const Vec3 lo = area.center - Vec3(area.radius);
+            const Vec3 hi = area.center + Vec3(area.radius);
+            return w.min.x <= lo.x && w.min.y <= lo.y && w.max.x >= hi.x && w.max.y >= hi.y && w.max.z >= hi.z;
         };
         // a mesh that faces inward and is as large as the scene (half its radius or more): a sky dome, even seen from outside.
         // The rooms face inward too, but they are small in the scene: they keep their shadows.
@@ -1286,6 +1334,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     fb.fogParams[1] = env_.fogEnd;
     fb.fogParams[2] = env_.fog ? 1.0f : 0.0f;
     fb.time[0] = env_.time;
+    fb.time[1] = env_.emission;
     copyVec(fb.envSky, env_.envSky, 1);
     copyVec(fb.envHorizon, env_.envHorizon, 1);
     copyVec(fb.envGround, env_.envGround, 1);
@@ -1374,44 +1423,10 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     }
     const GpuMesh *lastMesh = nullptr;
     const MaterialInstance *lastMaterial = nullptr;
-    for (auto *list : {&opaque_, &transparent_}) {
-        const std::vector<DrawItem> &items = *list;
-        for (size_t i = 0; i < items.size();) {
-            const DrawItem &it = items[i];
-            size_t j = i + 1;
-            uint32_t instances = it.count;
-            while (!it.placements && options_.instancing && j < items.size() && !items[j].placements && items[j].mesh == it.mesh && items[j].material == it.material && items[j].pipeline == it.pipeline) {
-                instances += items[j].count;
-                j++;
-            }
-            device_.bindPipeline(it.pipeline);
-            if (it.material != lastMaterial) {
-                device_.bindUniformBuffer(MATERIAL_SLOT, it.material->uniforms, 0, sizeof(MaterialBlock));
-                device_.bindTexture(0, it.material->texture ? it.material->texture : white_);
-                if (it.material->indexTexture) {
-                    device_.bindTexture(2, it.material->indexTexture);
-                }
-                device_.bindTexture(3, it.material->emissiveTexture ? it.material->emissiveTexture : white_);
-                device_.bindTexture(4, it.material->normalTexture ? it.material->normalTexture : white_);
-                device_.bindTexture(5, it.material->metallicRoughnessTexture ? it.material->metallicRoughnessTexture : white_);
-                device_.bindTexture(6, it.material->occlusionTexture ? it.material->occlusionTexture : white_);
-                lastMaterial = it.material;
-            }
-            if (it.mesh != lastMesh) {
-                device_.bindVertexBuffer(0, it.mesh->vertices);
-                device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
-                lastMesh = it.mesh;
-            }
-            if (it.placements) {
-                device_.bindUniformBuffer(DRAW_SLOT, drawUniforms_, it.drawOffset, sizeof(DrawBlock));
-                device_.bindVertexBuffer(1, it.placements, 0);
-            } else {
-                device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
-            }
-            device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
-            i = j;
-        }
-    }
+    drawItems(opaque_, false, lastMesh, lastMaterial);
+    // the decals write their depth after all the opaque items, as the layers of Performer: the transparent items under them are hidden
+    drawItems(opaque_, true, lastMesh, lastMaterial);
+    drawItems(transparent_, false, lastMesh, lastMaterial);
     device_.endPass();
     stats_.gpu = device_.takeStats();
     auto t4 = clock::now();
@@ -1420,6 +1435,50 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     stats_.shadowMs = ms(t2, t2s);
     stats_.uploadMs = ms(t2, t3);
     stats_.drawMs = ms(t3, t4);
+}
+
+void Renderer::drawItems(const std::vector<DrawItem> &items, bool decalDepth, const GpuMesh *&lastMesh, const MaterialInstance *&lastMaterial) {
+    for (size_t i = 0; i < items.size();) {
+        const DrawItem &it = items[i];
+        const assets::AlphaMode alpha = it.material->params.alpha;
+        if (decalDepth && (decalLayer(*it.material) == 0 || (alpha != assets::AlphaMode::NONE && alpha != assets::AlphaMode::MASK))) {
+            i++;
+            continue;
+        }
+        size_t j = i + 1;
+        uint32_t instances = it.count;
+        while (!it.placements && options_.instancing && j < items.size() && !items[j].placements && items[j].mesh == it.mesh && items[j].material == it.material && items[j].pipeline == it.pipeline) {
+            instances += items[j].count;
+            j++;
+        }
+        device_.bindPipeline(decalDepth ? pipelineFor(*it.material, it.mesh->primitive, bool(it.placements), true) : it.pipeline);
+        if (it.material != lastMaterial) {
+            device_.bindUniformBuffer(MATERIAL_SLOT, it.material->uniforms, 0, sizeof(MaterialBlock));
+            device_.bindTexture(0, it.material->texture ? it.material->texture : white_);
+            if (it.material->indexTexture) {
+                device_.bindTexture(2, it.material->indexTexture);
+            }
+            device_.bindTexture(3, it.material->emissiveTexture ? it.material->emissiveTexture : white_);
+            device_.bindTexture(4, it.material->normalTexture ? it.material->normalTexture : white_);
+            device_.bindTexture(5, it.material->metallicRoughnessTexture ? it.material->metallicRoughnessTexture : white_);
+            device_.bindTexture(6, it.material->occlusionTexture ? it.material->occlusionTexture : white_);
+            device_.bindTexture(7, it.material->detailTexture ? it.material->detailTexture : white_);
+            lastMaterial = it.material;
+        }
+        if (it.mesh != lastMesh) {
+            device_.bindVertexBuffer(0, it.mesh->vertices);
+            device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
+            lastMesh = it.mesh;
+        }
+        if (it.placements) {
+            device_.bindUniformBuffer(DRAW_SLOT, drawUniforms_, it.drawOffset, sizeof(DrawBlock));
+            device_.bindVertexBuffer(1, it.placements, 0);
+        } else {
+            device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
+        }
+        device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
+        i = j;
+    }
 }
 
 // a sphere about the view up to shadowDistance, its center snapped to the texels so that the shadows do not shimmer
@@ -1452,7 +1511,12 @@ bool Renderer::shadowView(const Camera &cam, Mat4 &lightViewProj, float &texel) 
     for (Vec3 p : corners) {
         r = std::max(r, length(p - center));
     }
-    r = std::ceil(r);
+    // r rounded up to a 16th of its power of two: it stays the same while the view turns (no shimmer), at any scale of the scene
+    if (r <= 0) {
+        return false;
+    }
+    float q = std::exp2(std::floor(std::log2(r)) - 4);
+    r = std::ceil(r / q) * q;
     int size = std::max(64, options_.shadowMapSize);
     texel = 2 * r / (float)size;
     Vec3 up = std::abs(dot(dir, axes::kUp)) > 0.99f ? axes::kForward : axes::kUp;

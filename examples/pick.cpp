@@ -202,43 +202,44 @@ int main(int argc, char **argv) {
     bool found = false;
     double queryUs = 0;
     size_t through = 0;
-    while (win.poll([&](const SDL_Event &e) {
-        const bool overGui = !input.captured() && showGui && win.gui->wantsMouse();
-        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-            switch (e.key.keysym.scancode) {
-            case SDL_SCANCODE_TAB:
-                input.capture(!input.captured());
-                return;
-            case SDL_SCANCODE_ESCAPE:
-                if (input.captured()) {
-                    input.capture(false);
-                } else {
-                    win.quit = true;
+    while (win.poll()) {
+        for (const SDL_Event &e : win.events) {
+            const bool overGui = !input.captured() && showGui && win.gui->wantsMouse();
+            if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+                switch (e.key.keysym.scancode) {
+                case SDL_SCANCODE_TAB:
+                    input.capture(!input.captured());
+                    continue;
+                case SDL_SCANCODE_ESCAPE:
+                    if (input.captured()) {
+                        input.capture(false);
+                    } else {
+                        win.quit = true;
+                    }
+                    continue;
+                case SDL_SCANCODE_E:
+                case SDL_SCANCODE_RETURN:
+                    pickNow = true;
+                    continue;
+                case SDL_SCANCODE_X:
+                case SDL_SCANCODE_DELETE:
+                    removeSelected();
+                    continue;
+                case SDL_SCANCODE_R:
+                    rebuild();
+                    continue;
+                case SDL_SCANCODE_G:
+                    hitGround = !hitGround;
+                    continue;
+                case SDL_SCANCODE_F1:
+                    showGui = !showGui;
+                    continue;
+                default:
+                    break;
                 }
-                return;
-            case SDL_SCANCODE_E:
-            case SDL_SCANCODE_RETURN:
-                pickNow = true;
-                return;
-            case SDL_SCANCODE_X:
-            case SDL_SCANCODE_DELETE:
-                removeSelected();
-                return;
-            case SDL_SCANCODE_R:
-                rebuild();
-                return;
-            case SDL_SCANCODE_G:
-                hitGround = !hitGround;
-                return;
-            case SDL_SCANCODE_F1:
-                showGui = !showGui;
-                return;
-            default:
-                break;
             }
+            input.handle(e, viewer, overGui);
         }
-        input.handle(e, viewer, overGui);
-    })) {
         uint64_t now = SDL_GetPerformanceCounter();
         float dt = std::min((float)(now - last) / (float)SDL_GetPerformanceFrequency(), 0.1f);
         last = now;

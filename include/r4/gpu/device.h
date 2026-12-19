@@ -158,6 +158,8 @@ struct PipelineDesc {
     bool depthTest = true;
     bool depthWrite = true;
     CompareOp depthCompare = CompareOp::LESS_EQUAL;
+    // off: the color is not written (a pass of the depth only)
+    bool colorWrite = true;
     bool wireframe = false;
     float polygonOffsetFactor = 0;
     float polygonOffsetUnits = 0;
