@@ -555,8 +555,9 @@ struct File {
         }
         std::string name((const char *)r + 4, (size_t)std::min(namelen, 255));
         name = name.c_str();
+        // any index: the palette can skip numbers (smart_hog of Monterey: 0, then 2048 to 2079); the textures are in a map
         int idx = sbe32(r + 4 + namelen);
-        if (idx < 0 || idx >= 1024) {
+        if (idx < 0) {
             return;
         }
         name = expandName(name);
