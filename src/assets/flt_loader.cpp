@@ -278,11 +278,19 @@ struct File {
         const Vec4 &p = palette[base];
         return {p.x * in, p.y * in, p.z * in, 1};
     }
+    // the color index of a face or a vertex: from version 15.1, a 32-bit word at the offset at (the 16-bit word at the
+    // offset old is then the color name); before, the 16-bit word at old
+    unsigned colorIndex(const unsigned char *r, int len, int at, int old) const {
+        if (version >= 1510 && len >= at + 4 && be32(r + at) != 0xffffffffu) {
+            return be32(r + at);
+        }
+        return be16(r + old);
+    }
     static Vec4 packed(const unsigned char *p) {
         return {p[3] / 255.0f, p[2] / 255.0f, p[1] / 255.0f, 1};
     }
 
-    void paletteVertex(int op, const unsigned char *r) {
+    void paletteVertex(int op, const unsigned char *r, int len) {
         FVertex v;
         int flags = sbe16(r + 6);
         for (int k = 0; k < 3; k++) {
@@ -301,7 +309,7 @@ struct File {
         }
         if (!(flags & 0x2000)) {
             int pc = op == OP_VERTEX_C ? 32 : op == OP_VERTEX_CN ? 44 : op == OP_VERTEX_CNT ? 52 : 40;
-            v.color = (flags & 0x1000) ? packed(r + pc) : indexColor(be16(r + 4));
+            v.color = (flags & 0x1000) ? packed(r + pc) : indexColor(colorIndex(r, len, pc + 4, 4));
             v.hasColor = true;
         }
         verts.push_back(v);
@@ -857,7 +865,7 @@ struct File {
             case OP_VERTEX_CT:
                 if (vpalStart >= 0 && !vindex.empty() && pos - vpalStart < vpalLen) {
                     vindex[(pos - vpalStart) / 4] = (int)verts.size();
-                    paletteVertex(op, r);
+                    paletteVertex(op, r, len);
                 }
                 break;
             case OP_GROUP:
@@ -981,7 +989,7 @@ struct File {
                 } else if ((flags & 0x10000000u) && len >= 60) {
                     face.color = packed(r + 56);
                 } else {
-                    face.color = indexColor(be16(r + 20));
+                    face.color = indexColor(colorIndex(r, len, 68, 20));
                 }
                 if (face.texture >= 0 && len > 19 && r[19]) {
                     face.color = {1, 1, 1, 1};
