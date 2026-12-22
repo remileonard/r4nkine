@@ -175,6 +175,11 @@ struct Node {
     // then the mask shown (a digit of seven segments: a mask for each figure)
     std::vector<uint32_t> switchMasks;
     int switchWords = 0;
+    // SWITCH that is a sequence (an animated group of OpenFlight): the children are shown in turn, the child i during
+    // seqTimes[i] seconds; seqSwing: forward then backward; seqLoops: the count of the loops (0: always)
+    std::vector<float> seqTimes;
+    bool seqSwing = false;
+    int seqLoops = 0;
     std::vector<float> lodRanges; // child i in [ranges[i], ranges[i+1])
     Vec3 lodCenter;
     bool hasLodCenter = false;

@@ -212,11 +212,23 @@ public:
         }
         return value_ == child;
     }
+    // a sequence: the child i shown during times[i] seconds, in turn; swing: forward then backward; loops: the count of the
+    // loops (0: always, else the last child stays after them)
+    void setSequence(const std::vector<float> &times, bool swing, int loops);
+    bool animated() const {
+        return !order_.empty();
+    }
+    // the value of a sequence at the time t (seconds)
+    void animate(double t);
 
 private:
     int value_ = kAll;
     std::vector<uint32_t> masks_;
     int words_ = 0;
+    std::vector<int> order_;   // the children of a loop
+    std::vector<float> times_; // their times
+    float loopTime_ = 0;
+    int loops_ = 0;
 };
 
 // child i drawn when the distance of the eye is in [range(i), range(i + 1)): one range more than children

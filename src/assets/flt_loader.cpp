@@ -225,6 +225,17 @@ struct File {
     bool topFile = false;
     std::map<int, int> parentOf; // node -> its parent in this file
     std::map<int, int> routeOf;  // node -> the route it is in (index in model.routes)
+    // an animated group: its node, the fields of version 15.8 (the count of the loops, 0: always; the time of a loop and of
+    // the last frame, 0: not given), swing, backward
+    struct Anim {
+        int node = -1;
+        int loops = 0;
+        float loopTime = 0;
+        float lastTime = 0;
+        bool swing = false;
+        bool backward = false;
+    };
+    std::vector<Anim> anims;
     // the objects of the zones (*PF ZONE_ABOX, ZONE_GBOX): their faces make the volume of the zone, not a mesh
     struct ZoneObject {
         bool general = false; // GBOX: the planes of the faces; ABOX: a box along the axes of the group
@@ -521,6 +532,35 @@ struct File {
                 model.nodes.push_back(n);
                 model.nodes[owner].children.push_back(ni);
             }
+        }
+    }
+
+    // the animated groups play their children in turn: a frame is the time of a loop divided by the count of frames, else
+    // 1/30 s (the frame of Performer); backward: the children in the opposite order. The faces of the group itself are a
+    // first frame.
+    void timeAnims() {
+        for (const Anim &a : anims) {
+            if (!model.nodes[a.node].meshes.empty()) {
+                Node g;
+                g.meshes = std::move(model.nodes[a.node].meshes);
+                model.nodes[a.node].meshes.clear();
+                model.nodes[a.node].children.insert(model.nodes[a.node].children.begin(), (int)model.nodes.size());
+                model.nodes.push_back(g);
+            }
+            Node &n = model.nodes[a.node];
+            const int count = (int)n.children.size();
+            if (count == 0) {
+                continue;
+            }
+            if (a.backward) {
+                std::reverse(n.children.begin(), n.children.end());
+            }
+            n.seqTimes.assign(count, a.loopTime > 0 ? a.loopTime / count : 1.0f / 30);
+            if (a.lastTime > 0) {
+                n.seqTimes.back() = a.lastTime;
+            }
+            n.seqSwing = a.swing;
+            n.seqLoops = a.loops;
         }
     }
 
@@ -899,6 +939,22 @@ struct File {
                         }
                     }
                 }
+                // bits 1, 2, 6 of the flags of a group: an animation forward, swing, backward
+                if (op == OP_GROUP && len >= 20 && (be32(r + 16) & 0x62000000u)) {
+                    const uint32_t flags = be32(r + 16);
+                    Anim a;
+                    a.node = n;
+                    a.swing = (flags & 0x20000000u) != 0;
+                    a.backward = (flags & 0x02000000u) && !(flags & 0x40000000u);
+                    if (version >= 1580 && len >= 44) {
+                        a.loops = sbe32(r + 32);
+                        a.loopTime = bef(r + 36);
+                        a.lastTime = bef(r + 40);
+                    }
+                    anims.push_back(a);
+                    model.nodes[n].kind = NodeKind::SWITCH;
+                    model.nodes[n].switchValue = 0;
+                }
                 if (op == OP_EXTREF) {
                     // the model that travels a route
                     auto rt = routeOf.find(n);
@@ -1093,6 +1149,7 @@ struct File {
             pos += len;
         }
         build();
+        timeAnims();
         makeZones();
         // the units of the file (feet, inches, kilometers...) to meters, as the loader of Performer: an Esprit of 14 feet is 4.3 m
         if (metersPerUnit != 1) {
