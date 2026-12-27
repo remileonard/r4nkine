@@ -12,7 +12,8 @@ namespace {
 enum Slot : uint32_t {
     FRAME_SLOT = 0,
     DRAW_SLOT = 1,
-    MATERIAL_SLOT = 2
+    MATERIAL_SLOT = 2,
+    CASCADE_SLOT = 3
 };
 // the matrices of the instances: a vertex stream read once per instance
 constexpr uint32_t kInstanceStride = 64;
@@ -25,13 +26,14 @@ struct FrameBlock {
     float lightColor[4];
     float ambient[4];
     float fogColor[4];
-    float fogParams[4];      // start, end, enabled
-    float options[4];        // textures, lighting, flat shading, ramp by vertex
-    float lightViewProj[16]; // world to the shadow map
-    float shadowParams[4];   // enabled, normal offset (world), depth bias, strength of the unlit
-    float shadowParams2[4];  // a texel of the map (uv)
-    float time[4];           // seconds, the scale of the emission
-    float envSky[4];         // the environment of the PBR materials
+    float fogParams[4];                         // start, end, enabled
+    float options[4];                           // textures, lighting, flat shading, ramp by vertex
+    float cascades[kMaxShadowCascades][16];     // world to the map of each cascade
+    float cascadeParams[kMaxShadowCascades][4]; // normal offset (world), depth bias, depth of its box over the radius of its area
+    float shadowParams[4];                      // cascades (0: no shadow), a texel of the map across and up, strength of the unlit
+    float shadowParams2[4];                     // tiles of the map across and up
+    float time[4];                              // seconds, the scale of the emission
+    float envSky[4];                            // the environment of the PBR materials
     float envHorizon[4];
     float envGround[4];
     float worldUp[4]; // the up axis in view space
@@ -91,7 +93,8 @@ layout(std140) uniform Frame {
     vec4 fogColor;
     vec4 fogParams;
     vec4 options;
-    mat4 lightViewProj;
+    mat4 cascades[4];
+    vec4 cascadeParams[4];
     vec4 shadowParams;
     vec4 shadowParams2;
     vec4 time;
@@ -128,20 +131,18 @@ out vec3 vPosition;
 out vec2 vUV;
 out vec4 vColor;
 out float vRampIntensity;
-out vec4 vShadow;
+out vec3 vWorld;
+out vec3 vWorldNormal;
 invariant gl_Position;
 void main() {
     mat4 model = mat4(inModel0, inModel1, inModel2, inModel3);
     mat4 modelView = view * model;
     vec4 p = modelView * vec4(inPosition, 1.0);
-    vShadow = vec4(0.0);
+    vWorld = vec3(0.0);
+    vWorldNormal = vec3(0.0);
     if (shadowParams.x > 0.5) {
-        vec3 w = (model * vec4(inPosition, 1.0)).xyz;
-        vec3 n = mat3(model) * inNormal;
-        if (dot(n, n) > 1e-12) {
-            w += normalize(n) * shadowParams.y;
-        }
-        vShadow = lightViewProj * vec4(w, 1.0);
+        vWorld = (model * vec4(inPosition, 1.0)).xyz;
+        vWorldNormal = mat3(model) * inNormal;
     }
     vPosition = p.xyz;
     vNormal = transpose(inverse(mat3(modelView))) * inNormal;
@@ -166,7 +167,8 @@ layout(std140) uniform Frame {
     vec4 fogColor;
     vec4 fogParams;
     vec4 options;
-    mat4 lightViewProj;
+    mat4 cascades[4];
+    vec4 cascadeParams[4];
     vec4 shadowParams;
     vec4 shadowParams2;
     vec4 time;
@@ -198,7 +200,8 @@ uniform sampler2D normalMap;
 uniform sampler2D metallicRoughnessMap;
 uniform sampler2D occlusionMap;
 uniform sampler2D detailMap;
-in vec4 vShadow;
+in vec3 vWorld;
+in vec3 vWorldNormal;
 in vec3 vNormal;
 in vec3 vPosition;
 in vec2 vUV;
@@ -218,23 +221,45 @@ vec3 seenNormal() {
     }
     return n;
 }
-float shadowFactor() {
-    if (shadowParams.x < 0.5 || flags3.x < 0.5 || vShadow.w <= 0.0) {
-        return 1.0;
-    }
-    vec3 p = vShadow.xyz / vShadow.w * 0.5 + 0.5;
-    if (any(lessThan(p, vec3(0.0))) || any(greaterThan(p, vec3(1.0)))) {
-        return 1.0;
-    }
+// the light at p (0..1) in the map of a cascade; its texels only, not those of the next tile
+float cascadeLight(int i, vec3 p) {
+    vec2 tiles = shadowParams2.xy;
+    vec2 tile = vec2(float(i % int(tiles.x)), float(i / int(tiles.x)));
+    vec2 texel = shadowParams.yz;
+    vec2 lo = tile / tiles + 0.5 * texel;
+    vec2 hi = (tile + 1.0) / tiles - 0.5 * texel;
+    vec2 at = (tile + p.xy) / tiles;
     float s = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            s += textureLod(shadowMap, vec3(p.xy + vec2(x, y) * shadowParams2.x, p.z - shadowParams.z), 0.0);
+            s += textureLod(shadowMap, vec3(clamp(at + vec2(x, y) * texel, lo, hi), p.z), 0.0);
         }
     }
-    s /= 9.0;
-    vec2 e = abs(p.xy * 2.0 - 1.0);
-    return mix(s, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
+    return s / 9.0;
+}
+// the first cascade that holds the point; at the end of its area, more and more of the next one; lit after the last one
+float shadowFactor() {
+    int count = int(shadowParams.x + 0.5);
+    if (count == 0 || flags3.x < 0.5) {
+        return 1.0;
+    }
+    vec3 n = dot(vWorldNormal, vWorldNormal) > 1e-12 ? normalize(vWorldNormal) : vec3(0.0);
+    float s = 0.0;
+    float left = 1.0;
+    for (int i = 0; i < count && left > 0.001; i++) {
+        vec4 params = cascadeParams[i];
+        vec3 p = (cascades[i] * vec4(vWorld + n * params.x, 1.0)).xyz;
+        // from the center of the area to its end: 0 to 1, across and away from the light
+        float e = max(max(abs(p.x), abs(p.y)), 1.0 - (1.0 - p.z) * 0.5 * params.z);
+        if (e >= 1.0 || p.z < -1.0) {
+            continue;
+        }
+        float w = 1.0 - smoothstep(0.85, 1.0, e);
+        p = p * 0.5 + 0.5;
+        s += left * w * cascadeLight(i, vec3(p.xy, p.z - params.y));
+        left *= 1.0 - w;
+    }
+    return s + left;
 }
 vec3 rampShade(int index, float intensity) {
     float t = intensity * 31.0;
@@ -456,20 +481,8 @@ void main() {
 
 // the depth from the light
 const char *kShadowVertex = R"(#version 330
-layout(std140) uniform Frame {
-    mat4 view;
-    mat4 projection;
-    mat4 viewProjection;
-    vec4 lightDirection;
-    vec4 lightColor;
-    vec4 ambientLight;
-    vec4 fogColor;
-    vec4 fogParams;
-    vec4 options;
+layout(std140) uniform Cascade {
     mat4 lightViewProj;
-    vec4 shadowParams;
-    vec4 shadowParams2;
-    vec4 time;
 };
 layout(location = 0) in vec3 inPosition;
 layout(location = 4) in vec4 inModel0;
@@ -617,6 +630,7 @@ Renderer::~Renderer() {
     device_.destroyPipeline(shadowPipeline_);
     device_.destroyShader(shadowShader_);
     device_.destroyRenderTarget(shadowMap_);
+    device_.destroyBuffer(shadowUniforms_);
 }
 
 bool Renderer::createShaders() {
@@ -649,7 +663,7 @@ bool Renderer::createShaders() {
     gpu::ShaderDesc sd;
     sd.vertex = kShadowVertex;
     sd.fragment = kShadowFragment;
-    sd.uniformBlocks = {{"Frame", FRAME_SLOT}};
+    sd.uniformBlocks = {{"Cascade", CASCADE_SLOT}};
     sd.debugName = "shadow";
     shadowShader_ = device_.createShader(sd);
     if (shadowShader_) {
@@ -1255,20 +1269,21 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     stats_.opaqueItems = (uint32_t)opaque_.size();
     stats_.transparentItems = (uint32_t)transparent_.size();
 
-    Mat4 lightViewProj(1.0f);
-    float texel = 0;
     casters_.clear();
-    bool shadows = options_.shadows && options_.lighting && shadowPipeline_ && shadowView(cam, lightViewProj, texel);
+    const int cascades = std::clamp(options_.shadowCascades, 1, kMaxShadowCascades);
+    const int columns = cascades > 1 ? 2 : 1;
+    const int rows = cascades > 2 ? 2 : 1;
+    const int size = std::clamp(options_.shadowMapSize, 64, std::max(64, (int)device_.limits().maxTextureSize / columns));
+    bool shadows = options_.shadows && options_.lighting && shadowPipeline_ && shadowViews(cam, size);
     if (shadows) {
         size_t o = opaque_.size();
         size_t t = transparent_.size();
-        RenderStats keep = stats_;
-        cull(root, Mat4(1.0f), true, Frustum::fromMatrix(lightViewProj), false, cam.mask & options_.shadowMask, cullEye_);
-        stats_ = keep;
+        const RenderStats keep = stats_;
         // a mesh whose box covers all the area of the shadows across (X and Y) and rises above it (a sky box, a dome, a lid over
         // the scene) is around everything: its shadow would cover it all. Its sides can go down to the ground or under it (the sky
-        // of Macau). A terrain of one mesh stays under the top of the area: it keeps its shadows.
-        const Sphere area = shadowArea_;
+        // of Macau). A terrain of one mesh stays under the top of the area: it keeps its shadows. The area of the farthest cascade for
+        // all: a hill can cover the area of a near one.
+        const Sphere area = cascades_.back().area;
         auto surrounds = [&area](const DrawItem &it) {
             const Box &b = it.mesh->box;
             if (b.empty()) {
@@ -1298,30 +1313,46 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
             // the placements of the static instancers cast no shadow
             return !it.placements && m.castShadows && solid && m.depthWrite && !m.depthEqual && it.mesh->primitive == assets::Primitive::TRIANGLES && !sky(it) && !surrounds(it);
         };
-        for (size_t i = o; i < opaque_.size(); i++) {
-            if (casts(opaque_[i])) {
-                casters_.push_back(opaque_[i]);
+        for (Cascade &cascade : cascades_) {
+            cull(root, Mat4(1.0f), true, Frustum::fromMatrix(cascade.viewProj), false, cam.mask & options_.shadowMask, cullEye_);
+            // smaller than a texel, its shadow would not show
+            auto tiny = [&cascade](const DrawItem &it) {
+                if (it.bulk) {
+                    return false;
+                }
+                const float scale = std::max({length(Vec3(it.world[0])), length(Vec3(it.world[1])), length(Vec3(it.world[2]))});
+                return it.mesh->bounds.radius * scale * 2 < cascade.texel;
+            };
+            cascade.firstCaster = casters_.size();
+            for (size_t i = o; i < opaque_.size(); i++) {
+                if (casts(opaque_[i]) && !tiny(opaque_[i])) {
+                    casters_.push_back(opaque_[i]);
+                }
             }
-        }
-        for (size_t i = t; i < transparent_.size(); i++) {
-            if (casts(transparent_[i])) {
-                casters_.push_back(transparent_[i]);
+            for (size_t i = t; i < transparent_.size(); i++) {
+                if (casts(transparent_[i]) && !tiny(transparent_[i])) {
+                    casters_.push_back(transparent_[i]);
+                }
             }
+            opaque_.resize(o);
+            transparent_.resize(t);
+            cascade.casterCount = casters_.size() - cascade.firstCaster;
+            std::sort(casters_.begin() + (std::ptrdiff_t)cascade.firstCaster, casters_.end(), [](const DrawItem &a, const DrawItem &b) {
+                return a.mesh < b.mesh;
+            });
         }
-        opaque_.resize(o);
-        transparent_.resize(t);
-        std::sort(casters_.begin(), casters_.end(), [](const DrawItem &a, const DrawItem &b) {
-            return a.mesh < b.mesh;
-        });
+        stats_ = keep;
         stats_.shadowCasters = (uint32_t)casters_.size();
-        int size = std::max(64, options_.shadowMapSize);
-        if (!shadowMap_ || shadowMapSize_ != size) {
+        if (!shadowMap_ || shadowMapSize_ != size || shadowColumns_ != columns || shadowRows_ != rows) {
             device_.destroyRenderTarget(shadowMap_);
             gpu::RenderTargetDesc rd;
-            rd.width = rd.height = size;
+            rd.width = size * columns;
+            rd.height = size * rows;
             rd.shadow = true;
             shadowMap_ = device_.createRenderTarget(rd);
             shadowMapSize_ = size;
+            shadowColumns_ = columns;
+            shadowRows_ = rows;
         }
         shadows = (bool)shadowMap_;
     }
@@ -1349,12 +1380,21 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     fb.options[1] = options_.lighting ? 1.0f : 0.0f;
     fb.options[2] = options_.flatShading ? 1.0f : 0.0f;
     fb.options[3] = options_.rampGouraud ? 1.0f : 0.0f;
-    copyMat(fb.lightViewProj, lightViewProj);
-    fb.shadowParams[0] = shadows ? 1.0f : 0.0f;
-    fb.shadowParams[1] = options_.shadowNormalOffset * texel;
-    fb.shadowParams[2] = options_.shadowBias;
+    if (shadows) {
+        for (size_t i = 0; i < cascades_.size(); i++) {
+            const Cascade &c = cascades_[i];
+            copyMat(fb.cascades[i], c.viewProj);
+            fb.cascadeParams[i][0] = options_.shadowNormalOffset * c.texel;
+            fb.cascadeParams[i][1] = options_.shadowBias * c.texel / c.depth;
+            fb.cascadeParams[i][2] = c.depth / c.area.radius;
+        }
+        fb.shadowParams[0] = (float)cascades_.size();
+        fb.shadowParams[1] = 1.0f / (float)(shadowMapSize_ * shadowColumns_);
+        fb.shadowParams[2] = 1.0f / (float)(shadowMapSize_ * shadowRows_);
+        fb.shadowParams2[0] = (float)shadowColumns_;
+        fb.shadowParams2[1] = (float)shadowRows_;
+    }
     fb.shadowParams[3] = options_.shadowStrength;
-    fb.shadowParams2[0] = 1.0f / (float)std::max(1, shadowMapSize_);
     device_.updateBuffer(frameUniforms_, 0, &fb, sizeof fb);
 
     size_t count = 0;
@@ -1487,81 +1527,139 @@ void Renderer::drawItems(const std::vector<DrawItem> &items, bool decalDepth, co
     }
 }
 
-// a sphere about the view up to shadowDistance, its center snapped to the texels so that the shadows do not shimmer
-bool Renderer::shadowView(const Camera &cam, Mat4 &lightViewProj, float &texel) {
+// for each cascade, the smallest sphere about its part of the view, its center snapped to the texels so that the shadows do not shimmer
+bool Renderer::shadowViews(const Camera &cam, int size) {
+    cascades_.clear();
     if (length(env_.lightDirection) < 1e-6f) {
         return false;
     }
-    Vec3 dir = normalize(env_.lightDirection);
-    float d = std::min(options_.shadowDistance, cam.zfar);
-    if (d <= cam.znear) {
+    const Vec3 dir = normalize(env_.lightDirection);
+    const float end = std::min(options_.shadowDistance, cam.zfar);
+    if (end <= cam.znear) {
         return false;
     }
-    Vec4 c = cam.projection * Vec4(0, 0, -d, 1);
-    float zFar = c.z / c.w;
-    Mat4 inv = inverse(cam.projection * cam.view);
-    Vec3 corners[8];
-    Vec3 center(0.0f);
+    // the 4 edges of the view in its own space, as lines: the areas stay the same while the view turns
+    const Mat4 inv = inverse(cam.projection);
+    Vec3 edge[4];
+    Vec3 slope[4];
     int k = 0;
     for (float x : {-1.0f, 1.0f}) {
         for (float y : {-1.0f, 1.0f}) {
-            for (float z : {-1.0f, zFar}) {
-                Vec4 p = inv * Vec4(x, y, z, 1);
-                corners[k] = Vec3(p) / p.w;
-                center += corners[k++];
+            const Vec4 a = inv * Vec4(x, y, -1, 1);
+            const Vec4 b = inv * Vec4(x, y, 0, 1);
+            const Vec3 p = Vec3(a) / a.w;
+            const Vec3 q = Vec3(b) / b.w;
+            slope[k] = (q - p) / (p.z - q.z);
+            edge[k] = p + slope[k] * p.z;
+            k++;
+        }
+    }
+    const Mat4 world = inverse(cam.view);
+    const Vec3 up = std::abs(dot(dir, axes::kUp)) > 0.99f ? axes::kForward : axes::kUp;
+    const Mat4 view = glm::lookAt(Vec3(0.0f), dir, up);
+    const int count = std::clamp(options_.shadowCascades, 1, kMaxShadowCascades);
+    const float ratio = std::max(1.1f, options_.shadowCascadeRatio);
+    float from = cam.znear;
+    for (int i = 0; i < count; i++) {
+        const float to = end / std::pow(ratio, (float)(count - 1 - i));
+        if (to <= from) {
+            continue;
+        }
+        Vec3 corners[8];
+        Vec3 nearCenter(0.0f);
+        Vec3 farCenter(0.0f);
+        for (int j = 0; j < 4; j++) {
+            corners[j] = edge[j] + slope[j] * from;
+            corners[j + 4] = edge[j] + slope[j] * to;
+            nearCenter += corners[j] * 0.25f;
+            farCenter += corners[j + 4] * 0.25f;
+        }
+        from = to;
+        // its center on the axis of the part, where the farthest corner is the nearest
+        auto radiusAt = [&](float t) {
+            const Vec3 c = nearCenter + (farCenter - nearCenter) * t;
+            float r = 0;
+            for (const Vec3 &p : corners) {
+                r = std::max(r, length(p - c));
+            }
+            return r;
+        };
+        float lo = 0;
+        float hi = 1;
+        for (int step = 0; step < 32; step++) {
+            const float a = lo + (hi - lo) / 3;
+            const float b = hi - (hi - lo) / 3;
+            if (radiusAt(a) < radiusAt(b)) {
+                hi = b;
+            } else {
+                lo = a;
             }
         }
+        float r = radiusAt((lo + hi) * 0.5f);
+        if (r <= 0) {
+            continue;
+        }
+        // rounded up to a 16th of its power of two: the rounding errors of the projection do not change the texels
+        const float q = std::exp2(std::floor(std::log2(r)) - 4);
+        r = std::ceil(r / q) * q;
+        Cascade c;
+        c.texel = 2 * r / (float)size;
+        c.area = {transformPoint(world, nearCenter + (farCenter - nearCenter) * ((lo + hi) * 0.5f)), r};
+        Vec3 lc = transformPoint(view, c.area.center);
+        lc.x = std::floor(lc.x / c.texel) * c.texel;
+        lc.y = std::floor(lc.y / c.texel) * c.texel;
+        const float reach = std::max(0.0f, options_.shadowCasterReach);
+        c.depth = 2 * r + reach;
+        c.viewProj = glm::ortho(lc.x - r, lc.x + r, lc.y - r, lc.y + r, -lc.z - r - reach, -lc.z + r) * view;
+        cascades_.push_back(c);
     }
-    center /= 8.0f;
-    float r = 0;
-    for (Vec3 p : corners) {
-        r = std::max(r, length(p - center));
-    }
-    // r rounded up to a 16th of its power of two: it stays the same while the view turns (no shimmer), at any scale of the scene
-    if (r <= 0) {
-        return false;
-    }
-    float q = std::exp2(std::floor(std::log2(r)) - 4);
-    r = std::ceil(r / q) * q;
-    int size = std::max(64, options_.shadowMapSize);
-    texel = 2 * r / (float)size;
-    Vec3 up = std::abs(dot(dir, axes::kUp)) > 0.99f ? axes::kForward : axes::kUp;
-    Mat4 view = glm::lookAt(Vec3(0.0f), dir, up);
-    Vec3 lc = transformPoint(view, center);
-    lc.x = std::floor(lc.x / texel) * texel;
-    lc.y = std::floor(lc.y / texel) * texel;
-    float reach = std::max(0.0f, options_.shadowCasterReach);
-    Mat4 proj = glm::ortho(lc.x - r, lc.x + r, lc.y - r, lc.y + r, -lc.z - r - reach, -lc.z + r);
-    lightViewProj = proj * view;
-    shadowArea_ = {center, r};
-    return true;
+    return !cascades_.empty();
 }
 
+// the casters of each cascade into its tile
 void Renderer::drawShadows() {
+    const size_t alignment = device_.limits().uniformBufferAlignment;
+    const size_t stride = (sizeof(Mat4) + alignment - 1) / alignment * alignment;
+    std::vector<uint8_t> matrices(stride * kMaxShadowCascades);
+    for (size_t i = 0; i < cascades_.size(); i++) {
+        std::memcpy(&matrices[i * stride], dataOf(cascades_[i].viewProj), sizeof(Mat4));
+    }
+    if (!shadowUniforms_) {
+        shadowUniforms_ = device_.createBuffer(gpu::BufferUsage::UNIFORM, nullptr, matrices.size(), true);
+    }
+    device_.updateBuffer(shadowUniforms_, 0, matrices.data(), matrices.size());
     gpu::ClearValues clear;
     clear.color = false;
-    device_.beginPass(shadowMap_, 0, 0, shadowMapSize_, shadowMapSize_, clear);
-    device_.bindUniformBuffer(FRAME_SLOT, frameUniforms_, 0, sizeof(FrameBlock));
-    device_.bindPipeline(shadowPipeline_);
-    const GpuMesh *lastMesh = nullptr;
-    for (size_t i = 0; i < casters_.size();) {
-        const DrawItem &it = casters_[i];
-        size_t j = i + 1;
-        uint32_t instances = it.count;
-        while (options_.instancing && j < casters_.size() && casters_[j].mesh == it.mesh) {
-            instances += casters_[j].count;
-            j++;
-        }
-        if (it.mesh != lastMesh) {
-            device_.bindVertexBuffer(0, it.mesh->vertices);
-            device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
-            lastMesh = it.mesh;
-        }
-        device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
-        device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
-        i = j;
-    }
+    device_.beginPass(shadowMap_, 0, 0, shadowMapSize_ * shadowColumns_, shadowMapSize_ * shadowRows_, clear);
     device_.endPass();
+    clear.depth = false;
+    for (size_t c = 0; c < cascades_.size(); c++) {
+        const int column = (int)c % shadowColumns_;
+        const int row = (int)c / shadowColumns_;
+        device_.beginPass(shadowMap_, column * shadowMapSize_, row * shadowMapSize_, shadowMapSize_, shadowMapSize_, clear);
+        device_.bindUniformBuffer(CASCADE_SLOT, shadowUniforms_, c * stride, sizeof(Mat4));
+        device_.bindPipeline(shadowPipeline_);
+        const GpuMesh *lastMesh = nullptr;
+        const size_t end = cascades_[c].firstCaster + cascades_[c].casterCount;
+        for (size_t i = cascades_[c].firstCaster; i < end;) {
+            const DrawItem &it = casters_[i];
+            size_t j = i + 1;
+            uint32_t instances = it.count;
+            while (options_.instancing && j < end && casters_[j].mesh == it.mesh) {
+                instances += casters_[j].count;
+                j++;
+            }
+            if (it.mesh != lastMesh) {
+                device_.bindVertexBuffer(0, it.mesh->vertices);
+                device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
+                lastMesh = it.mesh;
+            }
+            device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
+            device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
+            i = j;
+        }
+        device_.endPass();
+    }
 }
 
 } // namespace r4::render

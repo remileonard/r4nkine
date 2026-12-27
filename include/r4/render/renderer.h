@@ -79,6 +79,8 @@ struct Environment {
     Vec3 envGround{0.16f, 0.15f, 0.14f};
 };
 
+constexpr int kMaxShadowCascades = 4;
+
 struct RenderOptions {
     // off: the pass keeps the color and the depth of its target, for a host that drew before
     bool clear = true;
@@ -97,19 +99,24 @@ struct RenderOptions {
     float anisotropy = 1;
     // for the meshes uploaded from then on: a copy of their triangles on the CPU, for the ISECT queries (r4/scene/isect.h)
     bool isectTriangles = true;
-    // one shadow map, an orthographic view from the light over the view up to shadowDistance, faded at its end
+    // the shadow maps: orthographic views from the light over the view up to shadowDistance, faded at its end
     bool shadows = false;
+    // of each cascade; their maps are the tiles of one texture (2 x 1 for 2 cascades, 2 x 2 for 3 and 4), at most as large as the GPU allows
     int shadowMapSize = 2048;
     float shadowDistance = 200;
+    // 1 to kMaxShadowCascades: the view cut by the distance, a map for each part. The last one ends at shadowDistance, each of the others
+    // shadowCascadeRatio times nearer than the next: fine shadows near the eye, coarse ones far away
+    int shadowCascades = 1;
+    float shadowCascadeRatio = 4;
     // how far towards the light the casters are taken beyond the view covered
     float shadowCasterReach = 2000;
     // the state of the shadow pass, with the mask of the camera: a node whose mask shares no bit with it casts no shadow, nor its children
     uint32_t shadowMask = 0xffffffffu;
     // the part of the light the unlit materials lose in the shadow
     float shadowStrength = 0.5f;
-    // against the acne: the receivers pushed along their normal by this many texels, the depth compared minus this bias
+    // against the acne, in texels of the cascade: the receivers pushed along their normal, and towards the light
     float shadowNormalOffset = 1.5f;
-    float shadowBias = 0.0005f;
+    float shadowBias = 1;
 };
 
 struct RenderStats {
@@ -120,6 +127,7 @@ struct RenderStats {
     uint32_t instancesCulled = 0;
     uint32_t opaqueItems = 0;
     uint32_t transparentItems = 0;
+    // the draws of the casters, in all the cascades
     uint32_t shadowCasters = 0;
     double shadowMs = 0; // its cull included
     double cullMs = 0;   // CPU times of the frame
@@ -217,8 +225,18 @@ private:
     void drawItems(const std::vector<DrawItem> &items, bool decalDepth, const GpuMesh *&lastMesh, const MaterialInstance *&lastMaterial);
     void cullStatic(scene::Instancer &node, const Mat4 &world, Vec3 eye);
     bool createShaders();
-    // false: no shadow
-    bool shadowView(const Camera &camera, Mat4 &lightViewProj, float &texel);
+    // the map of a part of the view: the world to its clip space, the sphere of the world that it covers, the side of a texel and the
+    // depth of its box in the world, its casters in casters_
+    struct Cascade {
+        Mat4 viewProj;
+        Sphere area;
+        float texel = 0;
+        float depth = 0;
+        size_t firstCaster = 0;
+        size_t casterCount = 0;
+    };
+    // the cascades of the view, size texels each; false: no shadow
+    bool shadowViews(const Camera &camera, int size);
     void drawShadows();
 
     gpu::Device &device_;
@@ -226,9 +244,8 @@ private:
     RenderOptions options_;
     gpu::RenderTargetHandle target_;
     RenderStats stats_;
+    std::vector<Cascade> cascades_;
     // kept while it is frozen
-    // the sphere of the world that the shadow map covers, this frame
-    Sphere shadowArea_;
     Mat4 cullViewProj_;
     Vec3 cullEye_;
     bool frozen_ = false;
@@ -259,7 +276,12 @@ private:
     gpu::ShaderHandle shadowShader_;
     gpu::PipelineHandle shadowPipeline_;
     gpu::RenderTargetHandle shadowMap_;
+    // the side of a tile, the tiles of the map
     int shadowMapSize_ = 0;
+    int shadowColumns_ = 0;
+    int shadowRows_ = 0;
+    // the matrix of each cascade, at the alignment of the uniform buffers
+    gpu::BufferHandle shadowUniforms_;
     std::shared_ptr<MaterialInstance> defaultMaterial_;
     gpu::TextureHandle white_;
     uint32_t nextMaterialId_ = 1;

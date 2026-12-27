@@ -98,11 +98,13 @@ The interface uses the model of the explicit APIs (Vulkan, Metal, D3D12). Thus, 
    - A Switch goes into its active children. A LOD goes into the child for the distance to the eye.
    - The renderer ignores a node when its mask has no bit of the camera mask.
 2. **Shadow pass** (when `RenderOptions::shadows` is on):
-   - The renderer makes one shadow map: an orthographic view from the light. It covers the view up to `shadowDistance`, and the casters up to `shadowCasterReach` in the direction of the light.
-   - The view moves by complete texels of the map. Thus, the shadows do not shimmer when the camera moves.
-   - The renderer culls the graph again from the light, with the camera mask and `shadowMask`.
-   - The casters are the opaque items of the materials with `castShadows`.
-   - The receivers compare their depth with a 3 x 3 PCF filter. A normal offset and a bias prevent shadow acne. The shadow fades at the end of `shadowDistance`.
+   - The renderer cuts the view into 1 to 4 cascades (`shadowCascades`), by the distance. The last cascade ends at `shadowDistance`. Each of the others ends `shadowCascadeRatio` times nearer than the next.
+   - Each cascade has a map of `shadowMapSize`: an orthographic view from the light, over the sphere around its part of the view. It takes the casters up to `shadowCasterReach` in the direction of the light. The maps are the tiles of one depth texture.
+   - The size of the sphere does not change when the camera turns, and its center moves by complete texels. Thus, the shadows do not shimmer when the camera moves.
+   - For each cascade, the renderer culls the graph again from the light, with the camera mask and `shadowMask`.
+   - The casters are the opaque items of the materials with `castShadows`. A cascade ignores the casters that are smaller than its texel.
+   - Each pixel uses the first cascade that contains it. At the end of a cascade, the pixel mixes the shadow with that of the next cascade.
+   - The receivers compare their depth with a 3 x 3 PCF filter. A normal offset and a bias prevent shadow acne. They are in texels of the cascade: they stay small near the camera. The shadow fades at the end of `shadowDistance`.
    - The lit materials lose the direct light in the shadow. The unlit materials lose `shadowStrength` of their color.
 3. **Draw list**: each visible drawable becomes an item. The item contains the mesh, the material, the world matrix, the depth and the pipeline.
 4. **Sort**: the renderer sorts the opaque items by pipeline, then by material, then by mesh. This decreases the number of state changes. It sorts the transparent items from back to front. The items sort first by the `drawOrder` of their material (bins). A bin below 0 is a background bin: its items go before all the others, also if they are blended (the sky, the clouds of a game).

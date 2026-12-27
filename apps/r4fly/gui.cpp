@@ -287,6 +287,10 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         if (o.shadows) {
             float r = radius;
             g.slider("Shadow Distance", o.shadowDistance, r * 0.001f, r * 50, "%.3g", true);
+            int cascades = o.shadowCascades - 1;
+            if (g.menu("Shadow Cascades", cascades, {"1", "2", "3", "4"})) {
+                o.shadowCascades = cascades + 1;
+            }
             g.slider("Shadow Strength", o.shadowStrength, 0, 1, "%.2f");
             int sizes[] = {1024, 2048, 4096};
             int sel = o.shadowMapSize <= 1024 ? 0 : o.shadowMapSize <= 2048 ? 1 : 2;
