@@ -980,7 +980,7 @@ Use `renderer.options()` to change the render options. Each option changes one p
 | `flatShading` | `false` | Uses the normal of each face. |
 | `lodScale` | `1` | Multiplies the distances of the LODs and the instancers. |
 | `anisotropy` | `1` | Sets the anisotropic filter for the textures that are uploaded later. |
-| `shadows` | `false` | Draws a shadow map. |
+| `shadows` | `false` | Draws the shadows of the light. Refer to section 8.6. |
 
 To draw the scene as lines, call `renderer.setWireframe(true)`.
 
@@ -995,17 +995,27 @@ Use `sortByState = false` to keep the order of the graph. Use `instancing = fals
 
 ### 8.6 Shadows
 
-The renderer can draw a shadow map. The shadow map is an orthographic view from the light. The map covers the area up to `shadowDistance`.
+The renderer can draw shadow maps. A shadow map is an orthographic view from the light. The shadows go up to `shadowDistance`.
 
 ```cpp
 auto &options = renderer.options();
 options.shadows = true;
 options.shadowMapSize = 2048;
 options.shadowDistance = 200;
+options.shadowCascades = 1;
 options.shadowMask = LAYER_TERRAIN | LAYER_ACTORS;
 ```
 
-Only the nodes with a bit in common with `shadowMask` cast shadows. The option `shadowStrength` sets how dark the shadow is. The option `shadowBias` avoids the shadow acne on flat surfaces.
+Only the nodes with a bit in common with `shadowMask` cast shadows. The option `shadowStrength` sets how dark the shadow is. The options `shadowBias` and `shadowNormalOffset` avoid the shadow acne. They are in texels of the map.
+
+One map is sufficient for a small scene. When `shadowDistance` is large, the texels of one map are large, and the shadows near the camera are not sharp. Then use cascades:
+
+```cpp
+options.shadowDistance = 15000; // 15 km
+options.shadowCascades = 4;     // the maps end at 234 m, 938 m, 3750 m and 15 km
+```
+
+Each cascade has its own map of `shadowMapSize`. The last cascade ends at `shadowDistance`. Each of the others ends `shadowCascadeRatio` (4) times nearer than the next. The renderer culls and draws the casters one time for each cascade. The maps are in one texture: with 4 cascades of 2048, its size is 4096 x 4096. If the GPU does not accept this size, the renderer decreases the size of the maps.
 
 ### 8.7 Environment and frame statistics
 

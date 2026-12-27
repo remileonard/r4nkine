@@ -7,3 +7,4 @@ out/
 !tests/data/*.ppm
 CMakeUserPresets.json
 vcpkg_installed/
+.DS_Store
