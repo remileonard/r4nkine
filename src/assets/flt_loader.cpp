@@ -225,6 +225,17 @@ struct File {
     bool topFile = false;
     std::map<int, int> parentOf; // node -> its parent in this file
     std::map<int, int> routeOf;  // node -> the route it is in (index in model.routes)
+    // an animated group: its node, the fields of version 15.8 (the count of the loops, 0: always; the time of a loop and of
+    // the last frame, 0: not given), swing, backward
+    struct Anim {
+        int node = -1;
+        int loops = 0;
+        float loopTime = 0;
+        float lastTime = 0;
+        bool swing = false;
+        bool backward = false;
+    };
+    std::vector<Anim> anims;
     // the objects of the zones (*PF ZONE_ABOX, ZONE_GBOX): their faces make the volume of the zone, not a mesh
     struct ZoneObject {
         bool general = false; // GBOX: the planes of the faces; ABOX: a box along the axes of the group
@@ -278,11 +289,19 @@ struct File {
         const Vec4 &p = palette[base];
         return {p.x * in, p.y * in, p.z * in, 1};
     }
+    // the color index of a face or a vertex: from version 15.1, a 32-bit word at the offset at (the 16-bit word at the
+    // offset old is then the color name); before, the 16-bit word at old
+    unsigned colorIndex(const unsigned char *r, int len, int at, int old) const {
+        if (version >= 1510 && len >= at + 4 && be32(r + at) != 0xffffffffu) {
+            return be32(r + at);
+        }
+        return be16(r + old);
+    }
     static Vec4 packed(const unsigned char *p) {
         return {p[3] / 255.0f, p[2] / 255.0f, p[1] / 255.0f, 1};
     }
 
-    void paletteVertex(int op, const unsigned char *r) {
+    void paletteVertex(int op, const unsigned char *r, int len) {
         FVertex v;
         int flags = sbe16(r + 6);
         for (int k = 0; k < 3; k++) {
@@ -301,7 +320,7 @@ struct File {
         }
         if (!(flags & 0x2000)) {
             int pc = op == OP_VERTEX_C ? 32 : op == OP_VERTEX_CN ? 44 : op == OP_VERTEX_CNT ? 52 : 40;
-            v.color = (flags & 0x1000) ? packed(r + pc) : indexColor(be16(r + 4));
+            v.color = (flags & 0x1000) ? packed(r + pc) : indexColor(colorIndex(r, len, pc + 4, 4));
             v.hasColor = true;
         }
         verts.push_back(v);
@@ -516,6 +535,35 @@ struct File {
         }
     }
 
+    // the animated groups play their children in turn: a frame is the time of a loop divided by the count of frames, else
+    // 1/30 s (the frame of Performer); backward: the children in the opposite order. The faces of the group itself are a
+    // first frame.
+    void timeAnims() {
+        for (const Anim &a : anims) {
+            if (!model.nodes[a.node].meshes.empty()) {
+                Node g;
+                g.meshes = std::move(model.nodes[a.node].meshes);
+                model.nodes[a.node].meshes.clear();
+                model.nodes[a.node].children.insert(model.nodes[a.node].children.begin(), (int)model.nodes.size());
+                model.nodes.push_back(g);
+            }
+            Node &n = model.nodes[a.node];
+            const int count = (int)n.children.size();
+            if (count == 0) {
+                continue;
+            }
+            if (a.backward) {
+                std::reverse(n.children.begin(), n.children.end());
+            }
+            n.seqTimes.assign(count, a.loopTime > 0 ? a.loopTime / count : 1.0f / 30);
+            if (a.lastTime > 0) {
+                n.seqTimes.back() = a.lastTime;
+            }
+            n.seqSwing = a.swing;
+            n.seqLoops = a.loops;
+        }
+    }
+
     // the filters at 28 (minify) and 32 (magnify): 0 the point, 5 and 6 with a detail texture; the wrap of u at 40 and of v at
     // 44: 0 repeat, 1 clamp, 3 the method at 36; the environment at 60: 1 BLEND
     struct Attr {
@@ -555,8 +603,9 @@ struct File {
         }
         std::string name((const char *)r + 4, (size_t)std::min(namelen, 255));
         name = name.c_str();
+        // any index: the palette can skip numbers (smart_hog of Monterey: 0, then 2048 to 2079); the textures are in a map
         int idx = sbe32(r + 4 + namelen);
-        if (idx < 0 || idx >= 1024) {
+        if (idx < 0) {
             return;
         }
         name = expandName(name);
@@ -856,7 +905,7 @@ struct File {
             case OP_VERTEX_CT:
                 if (vpalStart >= 0 && !vindex.empty() && pos - vpalStart < vpalLen) {
                     vindex[(pos - vpalStart) / 4] = (int)verts.size();
-                    paletteVertex(op, r);
+                    paletteVertex(op, r, len);
                 }
                 break;
             case OP_GROUP:
@@ -889,6 +938,22 @@ struct File {
                             sn.switchMasks.push_back(be32(r + 28 + 4 * k));
                         }
                     }
+                }
+                // bits 1, 2, 6 of the flags of a group: an animation forward, swing, backward
+                if (op == OP_GROUP && len >= 20 && (be32(r + 16) & 0x62000000u)) {
+                    const uint32_t flags = be32(r + 16);
+                    Anim a;
+                    a.node = n;
+                    a.swing = (flags & 0x20000000u) != 0;
+                    a.backward = (flags & 0x02000000u) && !(flags & 0x40000000u);
+                    if (version >= 1580 && len >= 44) {
+                        a.loops = sbe32(r + 32);
+                        a.loopTime = bef(r + 36);
+                        a.lastTime = bef(r + 40);
+                    }
+                    anims.push_back(a);
+                    model.nodes[n].kind = NodeKind::SWITCH;
+                    model.nodes[n].switchValue = 0;
                 }
                 if (op == OP_EXTREF) {
                     // the model that travels a route
@@ -980,7 +1045,7 @@ struct File {
                 } else if ((flags & 0x10000000u) && len >= 60) {
                     face.color = packed(r + 56);
                 } else {
-                    face.color = indexColor(be16(r + 20));
+                    face.color = indexColor(colorIndex(r, len, 68, 20));
                 }
                 if (face.texture >= 0 && len > 19 && r[19]) {
                     face.color = {1, 1, 1, 1};
@@ -1084,6 +1149,7 @@ struct File {
             pos += len;
         }
         build();
+        timeAnims();
         makeZones();
         // the units of the file (feet, inches, kilometers...) to meters, as the loader of Performer: an Esprit of 14 feet is 4.3 m
         if (metersPerUnit != 1) {

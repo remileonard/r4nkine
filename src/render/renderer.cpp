@@ -878,6 +878,9 @@ scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::N
             auto sw = scene::make<scene::Switch>();
             sw->setValue(n.switchValue == -1 ? scene::Switch::kAll : n.switchValue < -1 ? scene::Switch::kNone : n.switchValue);
             sw->setMasks(n.switchMasks, n.switchWords);
+            if (!n.seqTimes.empty()) {
+                sw->setSequence(n.seqTimes, n.seqSwing, n.seqLoops);
+            }
             node = sw;
         } else if (n.kind == assets::NodeKind::LOD) {
             auto lod = scene::make<scene::LOD>();
@@ -1180,6 +1183,9 @@ void Renderer::cull(scene::Node &node, const Mat4 &parent, bool parentIdentity, 
     switch (node.type()) {
     case scene::NodeType::SWITCH: {
         auto &sw = static_cast<scene::Switch &>(node);
+        if (sw.animated()) {
+            sw.animate(env_.time);
+        }
         for (size_t i = 0; i < children.size(); i++) {
             if (sw.isActive((int)i)) {
                 cull(*children[i], world, worldIdentity, frustum, inside, state, eye);

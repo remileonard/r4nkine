@@ -860,7 +860,10 @@ int main(int argc, char **argv) {
     double frameStart = now();
     int framesSinceStats = 0;
     std::vector<uint8_t> pixels;
+    const double startMs = now();
     while (running && !app.quit) {
+        // the time of the animations (the sequences of OpenFlight, the animated textures)
+        renderer.environment().time = (float)((now() - startMs) / 1000.0);
         int w;
         int h;
         int ww;

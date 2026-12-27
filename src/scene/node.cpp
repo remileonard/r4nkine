@@ -92,6 +92,47 @@ Sphere Geode::contentBounds() const {
     return s;
 }
 
+void Switch::setSequence(const std::vector<float> &times, bool swing, int loops) {
+    order_.clear();
+    times_.clear();
+    loopTime_ = 0;
+    loops_ = loops;
+    const int n = (int)times.size();
+    for (int i = 0; i < n; i++) {
+        order_.push_back(i);
+    }
+    // swing: back to the second child
+    for (int i = n - 2; swing && i > 0; i--) {
+        order_.push_back(i);
+    }
+    for (int i : order_) {
+        times_.push_back(std::max(times[i], 0.0f));
+        loopTime_ += times_.back();
+    }
+    value_ = n > 0 ? 0 : kNone;
+}
+
+void Switch::animate(double t) {
+    if (order_.empty()) {
+        return;
+    }
+    if (loopTime_ <= 0 || t < 0) {
+        value_ = order_[0];
+        return;
+    }
+    if (loops_ > 0 && t >= loops_ * (double)loopTime_) {
+        value_ = order_.back();
+        return;
+    }
+    double u = std::fmod(t, (double)loopTime_);
+    size_t i = 0;
+    while (i + 1 < order_.size() && u >= times_[i]) {
+        u -= times_[i];
+        i++;
+    }
+    value_ = order_[i];
+}
+
 Mat4 Billboard::rotationFor(Vec3 eye) const {
     float x = dot(eye, axes::kRight);
     float y = dot(eye, axes::kForward);
