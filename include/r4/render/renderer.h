@@ -30,6 +30,18 @@ struct GpuMesh {
     std::shared_ptr<const scene::TriangleSet> triangles;
 };
 
+// the textures of a model, freed with the last of its materials
+struct ModelTextures {
+    ModelTextures(gpu::Device &device, std::shared_ptr<std::unordered_map<uint32_t, Vec4>> means);
+    ~ModelTextures();
+    ModelTextures(const ModelTextures &) = delete;
+    ModelTextures &operator=(const ModelTextures &) = delete;
+
+    gpu::Device &device;
+    std::shared_ptr<std::unordered_map<uint32_t, Vec4>> means;
+    std::vector<gpu::TextureHandle> textures;
+};
+
 struct MaterialInstance {
     assets::Material params;
     gpu::TextureHandle texture;
@@ -40,6 +52,7 @@ struct MaterialInstance {
     gpu::TextureHandle occlusionTexture;
     gpu::TextureHandle detailTexture;
     gpu::BufferHandle uniforms;
+    std::shared_ptr<ModelTextures> modelTextures;
     uint32_t id = 0; // for sorting
 };
 
@@ -287,7 +300,8 @@ private:
     uint32_t nextMaterialId_ = 1;
     std::vector<gpu::TextureHandle> ownedTextures_;
     // the mean color of the opaque texels of each uploaded texture, drawn in its place without textures
-    std::unordered_map<uint32_t, Vec4> textureMeans_;
+    std::shared_ptr<std::unordered_map<uint32_t, Vec4>> textureMeans_ = std::make_shared<std::unordered_map<uint32_t, Vec4>>();
+    gpu::TextureHandle createImageTexture(const assets::Image &image, bool mipmaps);
 };
 
 } // namespace r4::render

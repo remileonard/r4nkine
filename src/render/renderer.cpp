@@ -600,6 +600,18 @@ int decalLayer(const MaterialInstance &m) {
 
 } // namespace
 
+ModelTextures::ModelTextures(gpu::Device &device, std::shared_ptr<std::unordered_map<uint32_t, Vec4>> means) : device(device), means(std::move(means)) {
+}
+
+ModelTextures::~ModelTextures() {
+    for (gpu::TextureHandle t : textures) {
+        if (t) {
+            means->erase(t.id);
+            device.destroyTexture(t);
+        }
+    }
+}
+
 Renderer::Renderer(gpu::Device &device) : device_(device) {
     createShaders();
     frameUniforms_ = device_.createBuffer(gpu::BufferUsage::UNIFORM, nullptr, sizeof(FrameBlock), true);
@@ -727,6 +739,14 @@ gpu::PipelineHandle Renderer::pipelineFor(const MaterialInstance &mat, assets::P
 }
 
 gpu::TextureHandle Renderer::uploadImage(const assets::Image &image, bool mipmaps) {
+    gpu::TextureHandle t = createImageTexture(image, mipmaps);
+    if (t) {
+        ownedTextures_.push_back(t);
+    }
+    return t;
+}
+
+gpu::TextureHandle Renderer::createImageTexture(const assets::Image &image, bool mipmaps) {
     if (!image.valid()) {
         return {};
     }
@@ -762,8 +782,7 @@ gpu::TextureHandle Renderer::uploadImage(const assets::Image &image, bool mipmap
     }
     gpu::TextureHandle t = device_.createTexture(d, pixels);
     if (t) {
-        ownedTextures_.push_back(t);
-        textureMeans_[t.id] = meanColor(image);
+        (*textureMeans_)[t.id] = meanColor(image);
     }
     return t;
 }
@@ -833,8 +852,8 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
     b.flags3[2] = (float)p.indexAtlasColumns;
     b.flags3[3] = (float)p.indexAtlasRows;
     Vec4 mean{1, 1, 1, 1};
-    auto it = texture ? textureMeans_.find(texture.id) : textureMeans_.end();
-    if (it != textureMeans_.end()) {
+    auto it = texture ? textureMeans_->find(texture.id) : textureMeans_->end();
+    if (it != textureMeans_->end()) {
         mean = it->second;
     }
     copyVec(b.textureMean, Vec3{mean.x, mean.y, mean.z}, mean.w);
@@ -860,9 +879,11 @@ std::shared_ptr<MaterialInstance> Renderer::createMaterial(const assets::Materia
 }
 
 scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::NodePtr> *out) {
-    std::vector<gpu::TextureHandle> textures(model.images.size());
+    auto modelTextures = std::make_shared<ModelTextures>(device_, textureMeans_);
+    std::vector<gpu::TextureHandle> &textures = modelTextures->textures;
+    textures.resize(model.images.size());
     for (size_t i = 0; i < model.images.size(); i++) {
-        textures[i] = uploadImage(model.images[i], model.images[i].mipmaps);
+        textures[i] = createImageTexture(model.images[i], model.images[i].mipmaps);
     }
     std::vector<std::shared_ptr<MaterialInstance>> materials;
     for (const assets::Material &m : model.materials) {
@@ -878,6 +899,7 @@ scene::NodePtr Renderer::upload(const assets::Model &model, std::vector<scene::N
         more.occlusion = textureOf(m.occlusionImage);
         more.detail = textureOf(m.detailImage);
         materials.push_back(createMaterial(m, texture, indexTexture, more));
+        materials.back()->modelTextures = modelTextures;
     }
     std::vector<std::shared_ptr<GpuMesh>> meshes;
     for (const assets::Mesh &m : model.meshes) {
