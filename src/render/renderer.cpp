@@ -496,6 +496,31 @@ void main() {
 const char *kShadowFragment = R"(#version 330
 void main() {}
 )";
+// the depth of the placements of a static instancer, cut out by the alpha of the texture
+const char *kCutoutShadowFragment = R"(#version 330
+layout(std140) uniform Material {
+    vec4 diffuse;
+    vec4 ambient;
+    vec4 specular;
+    vec4 emissive;
+    vec4 flags;
+};
+uniform sampler2D diffuseMap;
+in vec2 vUV;
+in float vAlpha;
+void main() {
+    float alpha = diffuse.a;
+    if (flags.z > 0.5) {
+        alpha *= vAlpha;
+    }
+    if (flags.x > 0.5) {
+        alpha *= texture(diffuseMap, vUV).a;
+    }
+    if (alpha < flags.y) {
+        discard;
+    }
+}
+)";
 
 void copyMat(float *dst, const Mat4 &m) {
     std::memcpy(dst, dataOf(m), 64);
@@ -536,6 +561,29 @@ std::string placementVertexShader() {
     const std::string model = "mat4 model = mat4(inModel0, inModel1, inModel2, inModel3);";
     v.replace(v.find(model), model.size(), "mat4 model = placementModel();");
     return v;
+}
+
+std::string placementShadowVertexShader(bool cutout) {
+    std::string v = R"(#version 330
+layout(std140) uniform Cascade {
+    mat4 lightViewProj;
+};
+layout(location = 0) in vec3 inPosition;
+)";
+    if (cutout) {
+        v += "layout(location = 2) in vec2 inUV;\nlayout(location = 3) in vec4 inColor;\nout vec2 vUV;\nout float vAlpha;\n";
+    }
+    v += kPlacementInputs;
+    v += "void main() {\n    gl_Position = lightViewProj * placementModel() * vec4(inPosition, 1.0);\n";
+    if (cutout) {
+        v += "    vUV = inUV;\n    vAlpha = inColor.a;\n";
+    }
+    return v + "}\n";
+}
+
+// the material cuts its faces by the alpha of its texture (a palette index texture is left whole)
+bool cutsOut(const MaterialInstance &m) {
+    return (m.params.alpha == assets::AlphaMode::MASK || m.params.alphaTest > 0) && !m.indexTexture;
 }
 
 gpu::VertexLayout vertexLayout() {
@@ -641,6 +689,10 @@ Renderer::~Renderer() {
     device_.destroyBuffer(drawUniforms_);
     device_.destroyPipeline(shadowPipeline_);
     device_.destroyShader(shadowShader_);
+    device_.destroyPipeline(placementShadowPipeline_);
+    device_.destroyShader(placementShadowShader_);
+    device_.destroyPipeline(placementCutoutShadowPipeline_);
+    device_.destroyShader(placementCutoutShadowShader_);
     device_.destroyRenderTarget(shadowMap_);
     device_.destroyBuffer(shadowUniforms_);
 }
@@ -686,6 +738,28 @@ bool Renderer::createShaders() {
         sp.polygonOffsetFactor = 2;
         sp.polygonOffsetUnits = 4;
         shadowPipeline_ = device_.createPipeline(sp);
+        sp.layout = placementLayout();
+        sd.vertex = placementShadowVertexShader(false);
+        sd.uniformBlocks.push_back({"Draw", DRAW_SLOT});
+        sd.debugName = "shadow of the placements";
+        placementShadowShader_ = device_.createShader(sd);
+        if (placementShadowShader_) {
+            sp.shader = placementShadowShader_;
+            placementShadowPipeline_ = device_.createPipeline(sp);
+        }
+        sd.vertex = placementShadowVertexShader(true);
+        sd.fragment = kCutoutShadowFragment;
+        sd.uniformBlocks.push_back({"Material", MATERIAL_SLOT});
+        sd.samplers = {{"diffuseMap", 0}};
+        sd.debugName = "shadow of the cut out placements";
+        placementCutoutShadowShader_ = device_.createShader(sd);
+        if (placementCutoutShadowShader_) {
+            sp.shader = placementCutoutShadowShader_;
+            placementCutoutShadowPipeline_ = device_.createPipeline(sp);
+        }
+        if (!placementShadowPipeline_ || !placementCutoutShadowPipeline_) {
+            error_ = device_.lastError();
+        }
     }
     if (!shadowPipeline_) {
         error_ = device_.lastError();
@@ -1069,6 +1143,7 @@ void Renderer::cullStatic(scene::Instancer &node, const Mat4 &world, Vec3 eye) {
         item.local = part.local;
         item.up = up;
         item.placements = data->buffer;
+        item.placementScale = node.maxPlacementScale() * up.w;
         item.count = drawn;
         item.depth = length(center - eye);
         item.order = mat->params.drawOrder;
@@ -1329,11 +1404,16 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
             const float scale = std::max({length(Vec3(it.world[0])), length(Vec3(it.world[1])), length(Vec3(it.world[2]))});
             return it.mesh->bounds.radius * scale >= 0.5f * sceneRadius;
         };
-        auto casts = [&surrounds, &sky](const DrawItem &it) {
+        auto casts = [this, &surrounds, &sky](const DrawItem &it) {
             const assets::Material &m = it.material->params;
             bool solid = m.alpha == assets::AlphaMode::NONE || m.alpha == assets::AlphaMode::MASK || (m.alpha == assets::AlphaMode::BLEND && m.blendDepthWrite);
-            // the placements of the static instancers cast no shadow
-            return !it.placements && m.castShadows && solid && m.depthWrite && !m.depthEqual && it.mesh->primitive == assets::Primitive::TRIANGLES && !sky(it) && !surrounds(it);
+            if (!m.castShadows || !solid || !m.depthWrite || m.depthEqual || it.mesh->primitive != assets::Primitive::TRIANGLES) {
+                return false;
+            }
+            if (it.placements) {
+                return bool(cutsOut(*it.material) ? placementCutoutShadowPipeline_ : placementShadowPipeline_);
+            }
+            return !sky(it) && !surrounds(it);
         };
         for (Cascade &cascade : cascades_) {
             cull(root, Mat4(1.0f), true, Frustum::fromMatrix(cascade.viewProj), false, cam.mask & options_.shadowMask, cullEye_);
@@ -1343,7 +1423,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
                     return false;
                 }
                 const float scale = std::max({length(Vec3(it.world[0])), length(Vec3(it.world[1])), length(Vec3(it.world[2]))});
-                return it.mesh->bounds.radius * scale * 2 < cascade.texel;
+                return it.mesh->bounds.radius * scale * it.placementScale * 2 < cascade.texel;
             };
             cascade.firstCaster = casters_.size();
             for (size_t i = o; i < opaque_.size(); i++) {
@@ -1360,7 +1440,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
             transparent_.resize(t);
             cascade.casterCount = casters_.size() - cascade.firstCaster;
             std::sort(casters_.begin() + (std::ptrdiff_t)cascade.firstCaster, casters_.end(), [](const DrawItem &a, const DrawItem &b) {
-                return a.mesh < b.mesh;
+                return a.mesh != b.mesh ? a.mesh < b.mesh : !a.placements && b.placements;
             });
         }
         stats_ = keep;
@@ -1429,7 +1509,7 @@ void Renderer::render(scene::Node &root, const Camera &cam, int x, int y, int wi
     // the Draw block of each item of placements
     const size_t drawStride = (sizeof(DrawBlock) + device_.limits().uniformBufferAlignment - 1) / device_.limits().uniformBufferAlignment * device_.limits().uniformBufferAlignment;
     drawData_.clear();
-    for (auto *list : {&opaque_, &transparent_}) {
+    for (auto *list : {&opaque_, &transparent_, &casters_}) {
         for (DrawItem &it : *list) {
             if (!it.placements) {
                 continue;
@@ -1660,23 +1740,33 @@ void Renderer::drawShadows() {
         const int row = (int)c / shadowColumns_;
         device_.beginPass(shadowMap_, column * shadowMapSize_, row * shadowMapSize_, shadowMapSize_, shadowMapSize_, clear);
         device_.bindUniformBuffer(CASCADE_SLOT, shadowUniforms_, c * stride, sizeof(Mat4));
-        device_.bindPipeline(shadowPipeline_);
         const GpuMesh *lastMesh = nullptr;
         const size_t end = cascades_[c].firstCaster + cascades_[c].casterCount;
         for (size_t i = cascades_[c].firstCaster; i < end;) {
             const DrawItem &it = casters_[i];
             size_t j = i + 1;
             uint32_t instances = it.count;
-            while (options_.instancing && j < end && casters_[j].mesh == it.mesh) {
+            while (!it.placements && options_.instancing && j < end && casters_[j].mesh == it.mesh && !casters_[j].placements) {
                 instances += casters_[j].count;
                 j++;
+            }
+            const bool cutout = it.placements && cutsOut(*it.material);
+            device_.bindPipeline(!it.placements ? shadowPipeline_ : cutout ? placementCutoutShadowPipeline_ : placementShadowPipeline_);
+            if (cutout) {
+                device_.bindUniformBuffer(MATERIAL_SLOT, it.material->uniforms, 0, sizeof(MaterialBlock));
+                device_.bindTexture(0, it.material->texture ? it.material->texture : white_);
             }
             if (it.mesh != lastMesh) {
                 device_.bindVertexBuffer(0, it.mesh->vertices);
                 device_.bindIndexBuffer(it.mesh->indices, gpu::IndexType::U32);
                 lastMesh = it.mesh;
             }
-            device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
+            if (it.placements) {
+                device_.bindUniformBuffer(DRAW_SLOT, drawUniforms_, it.drawOffset, sizeof(DrawBlock));
+                device_.bindVertexBuffer(1, it.placements, 0);
+            } else {
+                device_.bindVertexBuffer(1, instanceBuffer_, (size_t)it.offset * kInstanceStride);
+            }
             device_.drawIndexed(it.mesh->indexCount, 0, 0, instances);
             i = j;
         }
