@@ -41,6 +41,26 @@ The result is `out/build/quicklook/apps/quicklook/R4fly.app`: the viewer r4fly a
 
 R4fly.app is the default application for the formats of the table, but not for `.pfb`, `.obj`, `.fbx`, `.dae` and `.ac`. For these formats, `.glb` and the others, use **Open With** in the Finder.
 
+### The preview of the `.obj` files
+
+macOS has an extension for the same type as `.obj`: `com.apple.HydraQLPreviewExtension`. If the Finder shows the preview of Apple, tell macOS to use the extension of R4fly:
+
+```
+pluginkit -e use -i io.github.remileonard.r4fly.preview
+qlmanage -r
+killall Finder
+```
+
+If the Finder continues to show the preview of Apple, disable the extension of Apple. Then do the last two commands again:
+
+```
+pluginkit -e ignore -i com.apple.HydraQLPreviewExtension
+```
+
+The extension of Apple is also for `.usd`, `.stl`, `.ply`, `.abc` and MaterialX. The preview of these files can change or stop. To enable the extension of Apple again, use `pluginkit -e default -i com.apple.HydraQLPreviewExtension`.
+
+The button **Open with** of the preview panel uses the default application of the file, not the preview.
+
 ## Controls of the preview
 
 | Gesture | Function |
