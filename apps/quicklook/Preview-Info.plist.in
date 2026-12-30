@@ -5,7 +5,7 @@
     <key>CFBundleExecutable</key>
     <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.remileonard.r4quicklook.preview</string>
+    <string>io.github.remileonard.r4fly.preview</string>
     <key>CFBundleName</key>
     <string>R4nkine Preview</string>
     <key>CFBundleDisplayName</key>
@@ -37,6 +37,19 @@
             <key>QLSupportedContentTypes</key>
             <array>
                 <string>io.github.remileonard.r4nkine.openflight</string>
+                <string>io.github.remileonard.r4nkine.inventor</string>
+                <string>io.github.remileonard.r4nkine.superviewer</string>
+                <string>io.github.remileonard.r4nkine.dwb</string>
+                <string>io.github.remileonard.r4nkine.yaodl</string>
+                <string>io.github.remileonard.r4nkine.gset</string>
+                <string>io.github.remileonard.r4nkine.3ds</string>
+                <string>io.github.remileonard.r4nkine.lightwave</string>
+                <string>io.github.remileonard.r4nkine.ac3d</string>
+                <string>io.github.remileonard.r4nkine.quake2</string>
+                <string>com.autodesk.mac.fbx</string>
+                <string>org.khronos.collada.digital-asset-exchange</string>
+                <string>com.adobe.postscript-pfb-font</string>
+                <string>public.geometry-definition-format</string>
             </array>
         </dict>
     </dict>

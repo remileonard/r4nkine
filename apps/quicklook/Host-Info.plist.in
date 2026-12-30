@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <string>r4fly</string>
     <key>CFBundleIdentifier</key>
-    <string>io.github.remileonard.r4quicklook</string>
+    <string>io.github.remileonard.r4fly</string>
     <key>CFBundleName</key>
-    <string>R4nkine Quick Look</string>
+    <string>R4fly</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -20,6 +20,70 @@
     <string>NSApplication</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>CFBundleIconFile</key>
+    <string>r4fly</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>R4nkine model</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>io.github.remileonard.r4nkine.openflight</string>
+                <string>io.github.remileonard.r4nkine.inventor</string>
+                <string>io.github.remileonard.r4nkine.superviewer</string>
+                <string>io.github.remileonard.r4nkine.dwb</string>
+                <string>io.github.remileonard.r4nkine.yaodl</string>
+                <string>io.github.remileonard.r4nkine.gset</string>
+                <string>io.github.remileonard.r4nkine.3ds</string>
+                <string>io.github.remileonard.r4nkine.lightwave</string>
+                <string>io.github.remileonard.r4nkine.quake2</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>3D model</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.adobe.postscript-pfb-font</string>
+                <string>public.geometry-definition-format</string>
+                <string>com.autodesk.mac.fbx</string>
+                <string>org.khronos.collada.digital-asset-exchange</string>
+                <string>io.github.remileonard.r4nkine.ac3d</string>
+                <string>org.khronos.gltf</string>
+                <string>org.khronos.glb</string>
+                <string>public.polygon-file-format</string>
+                <string>public.standard-tesselated-geometry-format</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Other 3D model</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>cflt</string>
+                <string>ad</string>
+                <string>perfly</string>
+                <string>d</string>
+                <string>defs</string>
+                <string>bin</string>
+                <string>x</string>
+                <string>blend</string>
+            </array>
+        </dict>
+    </array>
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>
@@ -36,6 +100,159 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>flt</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.inventor</string>
+            <key>UTTypeDescription</key>
+            <string>Open Inventor scene</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>iv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.superviewer</string>
+            <key>UTTypeDescription</key>
+            <string>SuperViewer model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>sv</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.dwb</string>
+            <key>UTTypeDescription</key>
+            <string>Designer's Workbench model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dwb</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.yaodl</string>
+            <key>UTTypeDescription</key>
+            <string>YAODL model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>ydl</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.gset</string>
+            <key>UTTypeDescription</key>
+            <string>IRIS Performer line drawing</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>gset</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.3ds</string>
+            <key>UTTypeDescription</key>
+            <string>3D Studio model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>3ds</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.lightwave</string>
+            <key>UTTypeDescription</key>
+            <string>LightWave object</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>lwo</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.ac3d</string>
+            <key>UTTypeDescription</key>
+            <string>AC3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>ac</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.quake2</string>
+            <key>UTTypeDescription</key>
+            <string>Quake II model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>md2</string>
                 </array>
             </dict>
         </dict>

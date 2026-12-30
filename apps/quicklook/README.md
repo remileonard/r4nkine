@@ -1,23 +1,47 @@
-# The Quick Look preview of the OpenFlight models
+# R4fly.app and the Quick Look preview of the models
 
-A prototype for macOS. It shows a `.flt` file in the Quick Look panel of the Finder. It does not make thumbnails.
+The application of macOS. Its Quick Look extension shows a model in the Quick Look panel of the Finder. It does not make thumbnails.
+
+| Format | Files |
+| --- | --- |
+| OpenFlight | `.flt` |
+| Open Inventor | `.iv` |
+| SuperViewer | `.sv` |
+| Designer's Workbench | `.dwb` |
+| YAODL | `.ydl` |
+| Line drawings of IRIS Performer | `.gset` |
+| IRIS Performer | `.pfb` |
+| Wavefront OBJ | `.obj` |
+| With Assimp (`R4_WITH_ASSIMP`): 3D Studio, FBX, COLLADA, LightWave, AC3D, Quake II | `.3ds`, `.fbx`, `.dae`, `.lwo`, `.ac`, `.md2` |
+
+macOS gives `.pfb` to the PostScript Type 1 fonts. The extension uses this type and does not declare a different one. Thus, the Finder calls a Performer model a font, and a real `.pfb` font has no preview from this extension.
+
+macOS also has its own types for `.obj`, `.fbx` and `.dae`. The extension uses these types. If macOS has its own preview for a type, macOS selects the preview that it shows.
+
+The extension `.ac` is also the one of the files of Autoconf (`configure.ac`). These files have no preview from this extension.
+
+macOS gives `.bin` to the MacBinary archives. The preview does not include them.
+
+To add a format, declare its type in `Host-Info.plist.in` and add the type to `QLSupportedContentTypes` in `Preview-Info.plist.in`.
 
 ## Build
 
 ```
-cmake --preset macos -B out/build/quicklook -DR4_BUILD_QUICKLOOK=ON -DR4_BUILD_APPS=OFF
+cmake --preset macos -B out/build/quicklook -DR4_BUILD_MAC_APP=ON
 cmake --build out/build/quicklook -j
 ```
 
-The result is `out/build/quicklook/apps/quicklook/R4QuickLook.app`. Its signature is for this machine only. Set `R4_QUICKLOOK_IDENTITY` to use a certificate.
+The result is `out/build/quicklook/apps/quicklook/R4fly.app`: the viewer r4fly and the Quick Look extension. Its signature is for this machine only. Set `R4_MAC_APP_IDENTITY` to use a certificate.
 
 ## Install
 
-1. Copy `R4QuickLook.app` into the `Applications` folder.
+1. Copy `R4fly.app` into the `Applications` folder.
 2. Open it one time. macOS finds the extension.
-3. Select a `.flt` file in the Finder and press the space bar.
+3. Select a model in the Finder and press the space bar for the preview, or double-click it to open it in r4fly.
 
-## Controls
+R4fly.app is the default application for the formats of the table, but not for `.pfb`, `.obj`, `.fbx`, `.dae` and `.ac`. For these formats, `.glb` and the others, use **Open With** in the Finder.
+
+## Controls of the preview
 
 | Gesture | Function |
 | --- | --- |
@@ -29,5 +53,5 @@ The result is `out/build/quicklook/apps/quicklook/R4QuickLook.app`. Its signatur
 ## Design
 
 - The extension draws into a render target and puts the pixels in a layer. It does not use an OpenGL view.
-- A `.flt` file names other files: its textures and its external references. The sandbox of an extension gives access only to the file of the preview. The entitlement `temporary-exception.files.absolute-path.read-only` gives read access to the other files. The App Store does not usually accept this entitlement.
+- A model can name other files: its textures and its external references. The sandbox of an extension gives access only to the file of the preview. The entitlement `temporary-exception.files.absolute-path.read-only` gives read access to the other files. The App Store does not usually accept this entitlement.
 - The line at the bottom of the preview tells you if the extension cannot read the folder of the model.

@@ -11,7 +11,7 @@ constexpr float kDegreesPerPoint = 0.25f;
 constexpr float kDollyPerPoint = 0.05f;
 
 os_log_t previewLog() {
-    static os_log_t log = os_log_create("io.github.remileonard.r4quicklook", "preview");
+    static os_log_t log = os_log_create("io.github.remileonard.r4fly", "preview");
     return log;
 }
 
@@ -177,13 +177,16 @@ NSError *previewError(const std::string &text) {
             return;
         }
         size_t triangles = 0;
+        size_t lines = 0;
         for (const r4::assets::Mesh &mesh : model->meshes) {
             if (mesh.primitive == r4::assets::Primitive::TRIANGLES) {
                 triangles += mesh.indices.size() / 3;
+            } else if (mesh.primitive == r4::assets::Primitive::LINES) {
+                lines += mesh.indices.size() / 2;
             }
         }
         NSString *access = folderReadable ? @"" : @" · folder not readable: textures and references are missing";
-        self->_status.stringValue = [NSString stringWithFormat:@"%zu triangles · %zu images%@", triangles, model->images.size(), access];
+        self->_status.stringValue = [NSString stringWithFormat:@"%zu triangles · %zu lines · %zu images%@", triangles, lines, model->images.size(), access];
         os_log(previewLog(), "%{public}@, %{public}@, folder: %{public}@", self->_status.stringValue, self->_modelView.deviceName, folderReadable ? @"readable" : folderError.localizedDescription);
         handler(nil);
       });

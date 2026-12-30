@@ -203,6 +203,10 @@ out/build/linux/r4fly model.obj other.obj
 out/build/linux/r4fly -F pftown:pftexture:pfmodel pftown/town.flt
 ```
 
+On macOS, `-DR4_BUILD_MAC_APP=ON` makes `R4fly.app`: r4fly for the Finder,
+with a Quick Look preview of the models
+([apps/quicklook/README.md](apps/quicklook/README.md)).
+
 ## Examples
 
 The `examples` folder holds small programs, built with r4fly and shipped

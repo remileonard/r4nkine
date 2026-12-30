@@ -135,6 +135,15 @@ struct App {
     };
     std::vector<ZoneState> zones;
     double animationTime = 0;
+    // the view of the start of the first file that has one (a config of perfly: -p, -e), on the ground in drive (-d)
+    bool hasStart = false;
+    SavedView start;
+    bool startWalk = false;
+    // the state of the models (-state), -1: their default
+    long state = -1;
+    // the meters of a unit of the files opened after the start: the last -unit
+    float openUnit = 1;
+    bool openRequest = false; // the dialog Open at the next frame
     // the files that could not be read, with the reason, shown in the panel
     std::vector<std::string> errors;
 
@@ -148,8 +157,8 @@ struct App {
     bool sceneDrag = false; // a drag that started in the view
     bool quit = false;
     bool showGui = true;
-    bool showGraph = true;
-    bool showPerf = true;
+    bool showGraph = false;
+    bool showPerf = false;
     // the tree drawn over the view, as the "Show Tree" of perfly
     bool showTree = false;
     bool openTree = false;
@@ -197,7 +206,28 @@ struct App {
             renderer->options().shadowCasterReach = std::min(r * 2, 2000.0f);
         }
     }
+    void showStart() {
+        resetView();
+        if (hasStart) {
+            viewer.setMode(startWalk ? render::Viewer::Mode::WALK : render::Viewer::Mode::FLY);
+            viewer.place(start.eye, start.heading, start.pitch);
+        }
+    }
 };
+
+// the ISECT mask bit of the ground: the vehicles do not have it
+constexpr uint32_t GROUND_ISECT = assets::ISECT_SOLID;
+
+std::string baseName(const std::string &path);
+// the models of files in place of the scene, units: the meters of a unit of each; only .path files: their tours over the scene.
+// When no model can be read, the scene stays, app.errors tells why, and the result is false
+bool loadFiles(App &app, const std::vector<std::string> &files, const std::vector<float> &units);
+#ifdef __APPLE__
+// File > Open (Cmd + O) in the menu bar: sets app.openRequest
+void installOpenMenu(App &app);
+// the files that the user selects, none when the dialog is canceled
+std::vector<std::string> openDialog();
+#endif
 
 void guiFrame(App &app, int width, int height, float pixelScale); // builds the panels (points)
 bool guiWantsMouse(const App &app);

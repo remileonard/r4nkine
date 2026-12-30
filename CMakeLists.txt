@@ -26,7 +26,7 @@ option(R4_BUILD_TESTS "Build the tests" ON)
 option(R4_WITH_ASSIMP "Read the other model formats with Assimp (FBX, COLLADA, 3DS, LWO, PLY, STL...)" ON)
 option(R4_BUILD_XR "Build r4nkine_xr, virtual reality with OpenXR (the xr feature of the manifest)" ON)
 option(R4_BUILD_AUDIO "Build r4nkine_audio, sound in space with OpenAL Soft (the audio feature of the manifest)" ON)
-option(R4_BUILD_QUICKLOOK "Build the Quick Look preview of the .flt files (macOS)" OFF)
+option(R4_BUILD_MAC_APP "Build R4fly.app: r4fly with the Quick Look preview of the models (macOS, with R4_BUILD_APPS)" OFF)
 
 # the library: the GL functions are loaded at run time; glm (the math), stb
 # (the images) and cgltf (glTF) are header-only libraries of vcpkg
@@ -142,7 +142,13 @@ endif()
 
 if(R4_BUILD_APPS)
     find_package(SDL2 CONFIG REQUIRED)
-    add_executable(r4fly apps/r4fly/main.cpp apps/r4fly/gui.cpp)
+    add_executable(r4fly apps/r4fly/main.cpp apps/r4fly/load.cpp apps/r4fly/gui.cpp)
+    if(APPLE)
+        enable_language(OBJCXX)
+        target_sources(r4fly PRIVATE apps/r4fly/open_mac.mm)
+        set_source_files_properties(apps/r4fly/open_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+        target_link_libraries(r4fly PRIVATE "-framework Cocoa" "-framework UniformTypeIdentifiers")
+    endif()
     target_link_libraries(r4fly PRIVATE r4nkine
         $<TARGET_NAME_IF_EXISTS:SDL2::SDL2main>
         $<IF:$<TARGET_EXISTS:SDL2::SDL2>,SDL2::SDL2,SDL2::SDL2-static>)
@@ -171,7 +177,7 @@ if(R4_BUILD_APPS)
     endif()
 endif()
 
-if(R4_BUILD_QUICKLOOK AND APPLE)
+if(R4_BUILD_MAC_APP AND R4_BUILD_APPS AND APPLE)
     add_subdirectory(apps/quicklook)
 endif()
 
