@@ -50,6 +50,8 @@
                 <string>org.khronos.collada.digital-asset-exchange</string>
                 <string>com.adobe.postscript-pfb-font</string>
                 <string>public.geometry-definition-format</string>
+                <string>public.standard-tesselated-geometry-format</string>
+                <string>public.polygon-file-format</string>
             </array>
         </dict>
     </dict>
