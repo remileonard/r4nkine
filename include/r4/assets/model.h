@@ -324,6 +324,8 @@ std::shared_ptr<Model> loadFLT(const std::string &path, std::string *error);
 // the SuperViewer model files of SGI (.sv): materials, textures, models of polygons (concave ones too)
 std::shared_ptr<Model> loadSV(const std::string &path, std::string *error);
 std::shared_ptr<Model> loadInventor(const std::string &path, std::string *error);
+// the binary models of Softimage 3D (.hrc): polygon meshes, materials and hierarchy
+std::shared_ptr<Model> loadHRC(const std::string &path, std::string *error);
 // an aircraft file of the SGI flight demos (.ad): its model (MODELFILE) turned from Z down to Z up, its moving parts at their joints
 // (SWING, PITCHROLL, WHEEL) and its stores (HARDPOINT)
 std::shared_ptr<Model> loadAircraft(const std::string &path, std::string *error);

@@ -728,6 +728,7 @@ R4nkine has loaders for these formats:
 | Compressed OpenFlight of the SGI demos | `.cflt` | `loadFLT` |
 | SuperViewer of SGI | `.sv` | `loadSV` |
 | Open Inventor | `.iv` | `loadInventor` |
+| Softimage 3D, binary | `.hrc` | `loadHRC` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
 | Aircraft files of the SGI flight demos | `.ad` | `loadAircraft` |

@@ -39,6 +39,7 @@
                 <string>io.github.remileonard.r4nkine.dwb</string>
                 <string>io.github.remileonard.r4nkine.yaodl</string>
                 <string>io.github.remileonard.r4nkine.gset</string>
+                <string>io.github.remileonard.r4nkine.softimage</string>
                 <string>io.github.remileonard.r4nkine.3ds</string>
                 <string>io.github.remileonard.r4nkine.lightwave</string>
                 <string>io.github.remileonard.r4nkine.quake2</string>
@@ -58,6 +59,7 @@
                 <string>com.autodesk.mac.fbx</string>
                 <string>org.khronos.collada.digital-asset-exchange</string>
                 <string>io.github.remileonard.r4nkine.ac3d</string>
+                <string>io.github.remileonard.r4nkine.dxf</string>
                 <string>org.khronos.gltf</string>
                 <string>org.khronos.glb</string>
                 <string>public.polygon-file-format</string>
@@ -253,6 +255,40 @@
                 <key>public.filename-extension</key>
                 <array>
                     <string>md2</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.dxf</string>
+            <key>UTTypeDescription</key>
+            <string>AutoCAD DXF drawing</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>dxf</string>
+                </array>
+            </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>io.github.remileonard.r4nkine.softimage</string>
+            <key>UTTypeDescription</key>
+            <string>Softimage 3D model</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>hrc</string>
                 </array>
             </dict>
         </dict>

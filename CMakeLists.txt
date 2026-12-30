@@ -52,6 +52,7 @@ add_library(r4nkine
     src/assets/gset_loader.cpp
     src/assets/sv_loader.cpp
     src/assets/iv_loader.cpp
+    src/assets/hrc_loader.cpp
     src/assets/flt_loader.cpp
     src/assets/perfly_loader.cpp
     src/assets/image_stb.cpp

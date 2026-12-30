@@ -11,8 +11,9 @@ The application of macOS. Its Quick Look extension shows a model in the Quick Lo
 | YAODL | `.ydl` |
 | Line drawings of IRIS Performer | `.gset` |
 | IRIS Performer | `.pfb` |
+| Softimage 3D (binary) | `.hrc` |
 | Wavefront OBJ | `.obj` |
-| With Assimp (`R4_WITH_ASSIMP`): 3D Studio, FBX, COLLADA, LightWave, AC3D, Quake II, STL, PLY | `.3ds`, `.fbx`, `.dae`, `.lwo`, `.ac`, `.md2`, `.stl`, `.ply` |
+| With Assimp (`R4_WITH_ASSIMP`): 3D Studio, FBX, COLLADA, LightWave, AC3D, Quake II, DXF, STL, PLY | `.3ds`, `.fbx`, `.dae`, `.lwo`, `.ac`, `.md2`, `.dxf`, `.stl`, `.ply` |
 
 macOS gives `.pfb` to the PostScript Type 1 fonts. The extension uses this type and does not declare a different one. Thus, the Finder calls a Performer model a font, and a real `.pfb` font has no preview from this extension.
 
@@ -39,7 +40,7 @@ The result is `out/build/quicklook/apps/quicklook/R4fly.app`: the viewer r4fly a
 2. Open it one time. macOS finds the extension.
 3. Select a model in the Finder and press the space bar for the preview, or double-click it to open it in r4fly.
 
-R4fly.app is the default application for the formats of the table, but not for `.pfb`, `.obj`, `.stl`, `.ply`, `.fbx`, `.dae` and `.ac`. For these formats, `.glb` and the others, use **Open With** in the Finder.
+R4fly.app is the default application for the formats of the table, but not for `.pfb`, `.obj`, `.stl`, `.ply`, `.fbx`, `.dae`, `.dxf` and `.ac`. For these formats, `.glb` and the others, use **Open With** in the Finder.
 
 ### The preview of the `.obj`, `.stl` and `.ply` files
 
