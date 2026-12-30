@@ -26,6 +26,7 @@ option(R4_BUILD_TESTS "Build the tests" ON)
 option(R4_WITH_ASSIMP "Read the other model formats with Assimp (FBX, COLLADA, 3DS, LWO, PLY, STL...)" ON)
 option(R4_BUILD_XR "Build r4nkine_xr, virtual reality with OpenXR (the xr feature of the manifest)" ON)
 option(R4_BUILD_AUDIO "Build r4nkine_audio, sound in space with OpenAL Soft (the audio feature of the manifest)" ON)
+option(R4_BUILD_QUICKLOOK "Build the Quick Look preview of the .flt files (macOS)" OFF)
 
 # the library: the GL functions are loaded at run time; glm (the math), stb
 # (the images) and cgltf (glTF) are header-only libraries of vcpkg
@@ -168,6 +169,10 @@ if(R4_BUILD_APPS)
     if(WIN32)
         install(FILES $<TARGET_RUNTIME_DLLS:r4fly> DESTINATION bin)
     endif()
+endif()
+
+if(R4_BUILD_QUICKLOOK AND APPLE)
+    add_subdirectory(apps/quicklook)
 endif()
 
 if(R4_BUILD_TESTS)
