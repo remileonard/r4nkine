@@ -1,6 +1,7 @@
 // src/assets/assimp_loader.cpp - the formats without a loader of R4nkine, read by Assimp (FBX, COLLADA, 3DS, LWO, PLY, STL, X, Blender...): only when R4nkine is built with it (R4_WITH_ASSIMP).
 #include "r4/assets/model.h"
 #include "r4/axes.h"
+#include "repair_3ds.h"
 
 #ifdef R4_HAVE_ASSIMP
 #include <assimp/Importer.hpp>
@@ -107,7 +108,15 @@ std::vector<std::string> assimpExtensions() {
 std::shared_ptr<Model> loadAssimp(const std::string &path, std::string *error) {
     Assimp::Importer importer;
     const unsigned int flags = aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals | aiProcess_SortByPType | aiProcess_RemoveRedundantMaterials;
-    const aiScene *scene = importer.ReadFile(path, flags);
+    std::string repaired;
+    const Repair3ds repair = repair3ds(path, repaired);
+    if (repair == Repair3ds::FAILED) {
+        if (error) {
+            *error = path + ": damaged by a transfer in text mode";
+        }
+        return nullptr;
+    }
+    const aiScene *scene = repair == Repair3ds::DONE ? importer.ReadFileFromMemory(repaired.data(), repaired.size(), flags, "3ds") : importer.ReadFile(path, flags);
     if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
         if (error) {
             *error = path + ": " + importer.GetErrorString();

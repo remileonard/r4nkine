@@ -58,6 +58,7 @@ add_library(r4nkine
     src/assets/upscale.cpp
     src/assets/gltf_loader.cpp
     src/assets/assimp_loader.cpp
+    src/assets/repair_3ds.cpp
     src/scene/node.cpp
     src/scene/isect.cpp
     src/scene/fixed_step.cpp

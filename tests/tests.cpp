@@ -596,6 +596,57 @@ static void testPlacements() {
     CHECK(inst.count() == 2);
 }
 
+static std::string chunk3ds(unsigned int id, const std::string &data) {
+    const uint32_t size = (uint32_t)data.size() + 6;
+    std::string c;
+    for (uint32_t v : {id & 0xff, id >> 8, size & 0xff, size >> 8 & 0xff, size >> 16 & 0xff, size >> 24}) {
+        c.push_back((char)v);
+    }
+    return c + data;
+}
+
+// a triangle in a 3DS file: as it is, with zeros at the end, and after a transfer in text mode (CR LF for each LF and each CR)
+static void testRepair3ds() {
+    std::string points("\3\0", 2);
+    for (float f : {0.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f, 0.0f, 10.0f, 0.0f}) {
+        points.append(reinterpret_cast<const char *>(&f), 4);
+    }
+    const std::string faces("\1\0\0\0\1\0\2\0\0\0", 10);
+    const std::string mesh = chunk3ds(0x4100, chunk3ds(0x4110, points) + chunk3ds(0x4120, faces));
+    const std::string object = chunk3ds(0x4000, std::string("tri\0", 4) + mesh);
+    // 13, a CR: the size of the chunk of the name
+    const std::string material = chunk3ds(0xAFFF, chunk3ds(0xA000, std::string("yellow\0", 7)));
+    // the size of the version chunk, 10, is a LF
+    const std::string good = chunk3ds(0x4D4D, chunk3ds(0x0002, std::string("\3\0\0\0", 4)) + chunk3ds(0x3D3D, material + object));
+    const std::string padded = good + std::string(7, '\0');
+    auto textMode = [](const std::string &data) {
+        std::string out;
+        for (char c : data) {
+            if (c == '\n' || c == '\r') {
+                out += "\r\n";
+            } else {
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+    std::string cut = textMode(good);
+    cut.resize(cut.size() - 4);
+    const std::string path = "r4_test_repair.3ds";
+    auto load = [&path](const std::string &data) {
+        std::ofstream(path, std::ios::binary) << data;
+        std::string err;
+        auto m = assets::loadModel(path, &err);
+        return m && m->meshes.size() == 1 && m->meshes[0].indices.size() == 3 && near(m->bounds().max.x, 10.0f);
+    };
+    CHECK(load(good));
+    CHECK(load(padded));
+    CHECK(load(textMode(good)));
+    CHECK(load(textMode(padded)));
+    CHECK(!load(cut));
+    std::remove(path.c_str());
+}
+
 // the other formats, when R4nkine is built with Assimp
 static void testAssimp(const std::string &dir) {
     std::vector<std::string> ext = assets::assimpExtensions();
@@ -605,6 +656,7 @@ static void testAssimp(const std::string &dir) {
         return;
     }
     CHECK(std::find(ext.begin(), ext.end(), "fbx") != ext.end());
+    testRepair3ds();
     // the same texture coordinates as the loaders of R4nkine, for a format with v from the bottom (OBJ) and one with v from
     // the top (glTF)
     for (const char *file : {"/quad.obj", "/tri.gltf"}) {
