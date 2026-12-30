@@ -1,6 +1,6 @@
 // r4fly - the model viewer of R4nkine, heir of perfly.
 //
-//   r4fly [options] file ...
+//   r4fly [options] [file ...]      without a file: an empty window, where files are dropped (macOS: also File > Open)
 //     -size WxH        the window size (default 1280x800)
 //     -wire            start in wireframe
 //     -shadows         the shadows of the light on
@@ -49,6 +49,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 
 using namespace r4fly;
 
@@ -84,7 +85,7 @@ constexpr int kCoreMinor = 3;
 
 void usage() {
     std::fprintf(stderr, "usage: r4fly [-size WxH] [-wire] [-shadows] [-core] [-scale S] [-post LIST] [-nogui] [-frames N] [-snap file.ppm] [-stats] [-view H,P,Z] "
-                         "[-state MASK] [-F dirs] [-tour NAME] [-board] [-saved N] [-tether NAME] [-tetherview NAME] [-vr] [-sound file.wav] [-hrtf] [-unit M] file ...\n");
+                         "[-state MASK] [-F dirs] [-tour NAME] [-board] [-saved N] [-tether NAME] [-tetherview NAME] [-vr] [-sound file.wav] [-hrtf] [-unit M] [file ...]\n");
     std::exit(1);
 }
 
@@ -136,34 +137,6 @@ void applyPostList(render::PostSettings &s, const std::string &list) {
     }
 }
 
-// a path drawn over its file: a line, not hit by the clicks
-std::shared_ptr<scene::Geode> makePathLine(render::Renderer &renderer, const render::CameraPath &path, const std::string &name, uint32_t color) {
-    assets::Mesh m;
-    m.name = name;
-    m.primitive = assets::Primitive::LINES;
-    const auto &pts = path.points();
-    const size_t segs = path.closed() ? pts.size() : pts.size() - 1;
-    for (size_t i = 0; i < segs; i++) {
-        for (Vec3 p : {pts[i], pts[(i + 1) % pts.size()]}) {
-            assets::Vertex v;
-            v.position = p;
-            v.color = color;
-            m.indices.push_back((uint32_t)m.vertices.size());
-            m.vertices.push_back(v);
-        }
-    }
-    m.computeBounds();
-    assets::Material mat;
-    mat.name = "path";
-    mat.shading = assets::Shading::UNLIT;
-    mat.vertexColors = true;
-    auto g = scene::make<scene::Geode>();
-    g->setName(name);
-    g->addDrawable({renderer.uploadMesh(m), renderer.createMaterial(mat)});
-    g->setIsectMask(0);
-    return g;
-}
-
 // a model on its path at s: on the point, turned to the direction (Y forward, Z up), with the roll of the route; backward: turned
 // to the way it goes (a speed below 0)
 Mat4 poseOn(const render::CameraPath &path, float s, bool backward = false) {
@@ -173,29 +146,6 @@ Mat4 poseOn(const render::CameraPath &path, float s, bool backward = false) {
     }
     return translate(a.point) * rotate(radians(axes::headingOf(a.direction)), axes::kUp) * rotate(radians(axes::pitchOf(a.direction)), axes::kRight) * rotate(radians(a.roll), axes::kForward);
 }
-
-// a group SHADOW under n, its parent, and the matrix from the space of the children of n to that parent
-bool findShadow(scene::Node &n, const Mat4 &m, scene::NodePtr &shadow, scene::Node *&parent, Mat4 &toParent) {
-    for (const scene::NodePtr &c : n.children()) {
-        std::string name = c->name();
-        for (char &k : name) {
-            k = (char)std::toupper((unsigned char)k);
-        }
-        if (name == "SHADOW") {
-            shadow = c;
-            parent = &n;
-            toParent = m;
-            return true;
-        }
-        if (findShadow(*c, m * c->matrix(), shadow, parent, toParent)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// the ISECT mask bit of the ground: the vehicles do not have it
-constexpr uint32_t GROUND_ISECT = assets::ISECT_SOLID;
 
 // the shadow flat on the ground under the model, turned to its heading; hidden when nothing is under it
 // the zones of the SGI demos, as cperfly before its culling: a group of SWITCH_ON is drawn only while the eye is in its volume, a
@@ -418,7 +368,6 @@ int main(int argc, char **argv) {
     bool core = false;
 #endif
     const char *snap = nullptr;
-    long state = -1;
     std::string tourName;       // the tour to fly at the start
     int savedView = 0;          // the saved view to show at the start, from 1
     std::string tetherName;     // the model of the traffic the eye is tied to at the start
@@ -429,10 +378,6 @@ int main(int argc, char **argv) {
     std::vector<std::string> files;
     std::vector<float> fileUnits; // the meters of a unit of each file (-unit)
     float unit = 1;
-    // the view of the start of the first file that has one
-    bool hasStart = false;
-    SavedView start;
-    bool startWalk = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         if (a == "-size" && i + 1 < argc) {
@@ -470,7 +415,7 @@ int main(int argc, char **argv) {
         } else if (a == "-saved" && i + 1 < argc) {
             savedView = std::atoi(argv[++i]);
         } else if (a == "-state" && i + 1 < argc) {
-            state = std::strtol(argv[++i], nullptr, 0);
+            app.state = std::strtol(argv[++i], nullptr, 0);
         } else if (a == "-F" && i + 1 < argc) {
             std::string list = argv[++i];
             size_t p = 0;
@@ -502,9 +447,15 @@ int main(int argc, char **argv) {
             fileUnits.push_back(unit);
         }
     }
-    if (files.empty()) {
-        usage();
+    app.openUnit = unit;
+#ifdef __APPLE__
+    // started from the Finder, in the folder /, where a snapshot cannot be written
+    std::error_code folderError;
+    const char *home = std::getenv("HOME");
+    if (files.empty() && home && std::filesystem::current_path(folderError) == "/") {
+        std::filesystem::current_path(home, folderError);
     }
+#endif
 
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         std::fprintf(stderr, "r4fly: %s\n", SDL_GetError());
@@ -563,184 +514,7 @@ int main(int argc, char **argv) {
     app.models = scene::make<scene::Group>();
     app.models->setName("root");
     app.top->addChild(app.models);
-    float x = 0;
-    // a .path goes over the file before it, or over the first one
-    std::vector<std::pair<std::string, int>> pathFiles;
-    for (size_t fi = 0; fi < files.size(); fi++) {
-        const std::string &f = files[fi];
-        if (f.size() > 5 && f.compare(f.size() - 5, 5, ".path") == 0) {
-            pathFiles.push_back({f, (int)app.files.size() - 1});
-            continue;
-        }
-        auto model = assets::loadModel(f, &error);
-        if (!model) {
-            std::fprintf(stderr, "r4fly: %s\n", error.c_str());
-            app.errors.push_back(f.substr(f.find_last_of("/\\") + 1) + ": " + error);
-            continue;
-        }
-        std::vector<scene::NodePtr> nodes;
-        if (int skies = assets::markSky(*model)) {
-            std::printf("r4fly: %s: %d materials of the sky: unlit, no shadows\n", f.c_str(), skies);
-        }
-        scene::NodePtr node = renderer.upload(*model, &nodes);
-        for (const assets::Animator &an : model->animators) {
-            if (an.node >= 0 && an.node < (int)nodes.size() && nodes[an.node]) {
-                app.animated.push_back({nodes[an.node], an});
-            }
-        }
-        if (state >= 0) {
-            node->setStateFilter((uint32_t)state);
-        }
-        Sphere s = node->bounds();
-        LoadedFile lf;
-        lf.path = f;
-        lf.model = model;
-        lf.node = node;
-        for (const auto &m : model->meshes) {
-            switch (m.primitive) {
-            case assets::Primitive::TRIANGLES:
-                lf.triangles += m.indices.size() / 3;
-                break;
-            case assets::Primitive::LINES:
-                lf.lines += m.indices.size() / 2;
-                break;
-            case assets::Primitive::POINTS:
-                lf.points += m.indices.size();
-                break;
-            }
-        }
-        std::printf("r4fly: %s: %zu meshes, %zu triangles, %zu lines, %zu points, %zu materials, %zu images\n", f.c_str(), model->meshes.size(), lf.triangles, lf.lines, lf.points, model->materials.size(), model->images.size());
-        auto place = scene::make<scene::Group>();
-        place->setName(f);
-        if (!s.empty()) {
-            // in meters, at their true size: the first file where it is, the others side by side on its right
-            const float u = fileUnits[fi];
-            const float r = s.radius * u;
-            const Vec3 at = app.files.empty() ? s.center * u : Vec3(x + r, 0, 0);
-            place->setMatrix(translate(at) * scale({u, u, u}) * translate(-s.center));
-            x = at.x + 1.2f * r;
-        }
-        place->addChild(node);
-        app.models->addChild(place);
-        lf.place = place;
-        for (const assets::Zone &z : model->zones) {
-            if (z.node >= 0 && z.node < (int)nodes.size() && nodes[z.node]) {
-                App::ZoneState zs;
-                zs.group = nodes[z.node];
-                zs.zone = z;
-                zs.fromWorld = glm::inverse(place->matrix() * z.toModel);
-                zs.mask = zs.group->mask();
-                zs.isectMask = zs.group->isectMask();
-                app.zones.push_back(zs);
-            }
-        }
-        if (!model->zones.empty()) {
-            std::printf("r4fly: %s: %zu zones (*PF ZONE_ABOX, ZONE_GBOX)\n", f.c_str(), model->zones.size());
-        }
-        // the routes of the SGI demos: the tours of the eye (HOST_RT), the traffic (a model on a route of its own)
-        for (const assets::Route &r : model->routes) {
-            if (r.points.size() < 2 || (!r.host && r.vehicle < 0)) {
-                continue;
-            }
-            Tour t;
-            t.name = r.name.empty() ? "route" : r.name;
-            if (r.pathSpeed) {
-                // a vehicle of a config of perfly: the speed of its path, reached with its acceleration
-                std::vector<Vec3> points;
-                for (const assets::RoutePoint &p : r.points) {
-                    points.push_back(p.position);
-                }
-                t.path.setPoints(points, r.closed);
-                t.path.speed = r.points[0].speed;
-                t.path.acceleration = r.acceleration;
-            } else {
-                std::vector<render::CameraPath::Waypoint> wp;
-                for (const assets::RoutePoint &p : r.points) {
-                    wp.push_back({p.position, p.speed, p.pitch, p.roll, p.wait});
-                }
-                t.path.setWaypoints(wp, r.closed);
-            }
-            t.place = place;
-            t.toPlace = r.toModel;
-            t.start = r.start;
-            t.smoothTime = r.smoothTime;
-            if (r.vehicle >= 0 && r.vehicle < (int)nodes.size()) {
-                t.vehicle = nodes[r.vehicle];
-                t.vehicleRest = t.vehicle->matrix();
-            }
-            t.traffic = !r.host;
-            t.line = makePathLine(renderer, t.path, t.name, t.traffic ? 0xff3080ffu : 0xff30d0ffu);
-            t.line->setMatrix(t.toPlace);
-            place->addChild(t.line);
-            std::printf("r4fly: %s: %s of %.0f units, %zu points, %s%s%s\n", f.c_str(), t.name.c_str(), t.path.length(), r.points.size(), t.traffic ? "traffic" : "a tour", t.vehicle ? " with a model" : "", t.start ? ", the start" : "");
-            if (t.start && !t.traffic) {
-                app.tour = (int)app.tours.size();
-            }
-            (t.traffic ? app.traffic : app.tours).push_back(std::move(t));
-        }
-        // the views saved in the file
-        const Mat4 toWorld = place->matrix() * node->matrix();
-        for (const assets::View &v : model->views) {
-            SavedView sv;
-            sv.name = files.size() > 1 ? f.substr(f.find_last_of("/\\") + 1) + ": " + v.name : v.name;
-            sv.eye = transformPoint(toWorld, v.eye);
-            sv.heading = v.heading;
-            sv.pitch = v.pitch;
-            app.views.push_back(sv);
-            if (v.start && !hasStart) {
-                hasStart = true;
-                start = sv;
-                startWalk = v.walk;
-            }
-        }
-        // the tether views of a config of perfly
-        if (!model->tethers.empty()) {
-            app.tetherViews = model->tethers;
-        }
-        app.files.push_back(std::move(lf));
-    }
-
-    for (const auto &pf : pathFiles) {
-        Tour t;
-        t.name = pf.first.substr(pf.first.find_last_of("/\\") + 1);
-        if (app.files.empty() || !t.path.load(pf.first, &error) || t.path.empty()) {
-            const std::string why = app.files.empty() ? "no model for the path" : error;
-            std::fprintf(stderr, "r4fly: %s\n", why.c_str());
-            app.errors.push_back(t.name + ": " + why);
-            continue;
-        }
-        t.place = app.files[pf.second < 0 ? 0 : pf.second].place;
-        t.line = makePathLine(renderer, t.path, t.name, 0xff30d0ffu);
-        t.place->addChild(t.line);
-        std::printf("r4fly: %s: a tour of %.0f units, %s, at %.0f units a second\n", t.name.c_str(), t.path.length(), t.path.closed() ? "closed" : "open", t.path.speed);
-        app.tours.push_back(std::move(t));
-    }
-
-    // the vehicles: not the ground of the shadows; their SHADOW groups taken out of the models (shared by the vehicles of the same
-    // file) and put on the ground under each vehicle
-    std::vector<std::pair<scene::Node *, scene::Node *>> takenOut;
-    for (auto *list : {&app.tours, &app.traffic}) {
-        for (Tour &t : *list) {
-            if (!t.vehicle) {
-                continue;
-            }
-            t.vehicle->setIsectMask(~GROUND_ISECT);
-            scene::NodePtr shadow;
-            scene::Node *parent = nullptr;
-            if (!findShadow(*t.vehicle, Mat4(1.0f), shadow, parent, t.toShadow)) {
-                continue;
-            }
-            t.shadow = scene::make<scene::Group>();
-            t.shadow->setName(t.name + " shadow");
-            t.shadow->addChild(shadow);
-            t.shadow->setIsectMask(0);
-            t.place->addChild(t.shadow);
-            takenOut.push_back({parent, shadow.get()});
-        }
-    }
-    for (auto [parent, shadow] : takenOut) {
-        parent->removeChild(shadow);
-    }
+    loadFiles(app, files, fileUnits);
 
     app.boundsMarker = makeBoundsMarker(renderer);
     app.boundsMarker->setMask(0);
@@ -750,7 +524,7 @@ int main(int argc, char **argv) {
     // a sound that turns about the models in 8 s, on a circle of twice their radius; destroyed before its context
     std::unique_ptr<audio::Context> sound;
     std::shared_ptr<audio::SoundSource> soundNode;
-    const Sphere soundAround = app.models->bounds();
+    Sphere soundAround = app.models->bounds();
     if (!soundFile.empty()) {
         audio::Settings as;
         as.hrtf = hrtf;
@@ -779,12 +553,7 @@ int main(int argc, char **argv) {
     (void)hrtf;
 #endif
 
-    app.resetView();
-    // the view of the start of a file (a config of perfly: -p, -e), on the ground in drive (-d)
-    if (hasStart) {
-        app.viewer.setMode(startWalk ? render::Viewer::Mode::WALK : render::Viewer::Mode::FLY);
-        app.viewer.place(start.eye, start.heading, start.pitch);
-    }
+    app.showStart();
     for (size_t i = 0; i < app.tours.size(); ++i) {
         if (app.tours[i].name == tourName) {
             app.tour = (int)i;
@@ -807,6 +576,9 @@ int main(int argc, char **argv) {
     }
     app.viewInput.modeKey = SDL_SCANCODE_M; // v: the headset
     app.ui = std::make_unique<ui::Context>(*app.device);
+#ifdef __APPLE__
+    installOpenMenu(app);
+#endif
 
 #ifdef R4FLY_XR
     std::unique_ptr<xr::Session> headset;
@@ -875,6 +647,8 @@ int main(int argc, char **argv) {
         wh = std::max(1, (int)(wh / uiScale));
         app.input.wheel = 0;
         app.input.pressed = app.input.released = false;
+        // the files dropped on the window, or opened from the Finder: those of the same frame are one scene
+        std::vector<std::string> opened;
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             bool gui = guiWantsMouse(app) && !app.sceneDrag;
@@ -945,6 +719,10 @@ int main(int argc, char **argv) {
                     app.input.wheel += (float)e.wheel.y;
                 }
                 break;
+            case SDL_DROPFILE:
+                opened.push_back(e.drop.file);
+                SDL_free(e.drop.file);
+                break;
             case SDL_WINDOWEVENT:
                 if (e.window.event == SDL_WINDOWEVENT_LEAVE) {
                     app.input.mouseX = app.input.mouseY = -1;
@@ -953,6 +731,21 @@ int main(int argc, char **argv) {
             }
             // the view: the drags, the wheel, the clicks and the keys of the viewer
             app.viewInput.handle(e, app.viewer, gui);
+        }
+#ifdef __APPLE__
+        if (app.openRequest) {
+            app.openRequest = false;
+            opened = openDialog();
+            // the dialog took the release of the button
+            app.input.left = false;
+            app.input.right = false;
+        }
+#endif
+        if (!opened.empty() && loadFiles(app, opened, std::vector<float>(opened.size(), app.openUnit))) {
+            app.showStart();
+#ifdef R4FLY_AUDIO
+            soundAround = app.models->bounds();
+#endif
         }
         ui::Rect view = sceneViewport(app, ww, wh);
         int vx = (int)std::lround(view.x * pixelScale);
@@ -1099,12 +892,13 @@ int main(int argc, char **argv) {
         push(app.drawMs, (float)(st.uploadMs + st.drawMs));
         frameStart = t;
         if (t - lastStats >= 1000 || last) {
-            char title[256];
+            char stats[256];
             float fps = (float)(framesSinceStats * 1000.0 / std::max(1.0, t - lastStats));
-            std::snprintf(title, sizeof title, "r4fly - %.0f fps, %u draws, %u triangles, %u/%u nodes culled, %u/%u instances culled", fps, st.gpu.drawCalls, st.gpu.triangles, st.nodesCulled, st.nodesVisited, st.instancesCulled, st.instancesVisited);
-            SDL_SetWindowTitle(app.window, title);
+            std::snprintf(stats, sizeof stats, "%.0f fps, %u draws, %u triangles, %u/%u nodes culled, %u/%u instances culled", fps, st.gpu.drawCalls, st.gpu.triangles, st.nodesCulled, st.nodesVisited, st.instancesCulled, st.instancesVisited);
+            const std::string file = app.files.empty() ? "" : baseName(app.files[0].path) + " - ";
+            SDL_SetWindowTitle(app.window, ("r4fly - " + file + stats).c_str());
             if (app.printStats) {
-                std::printf("%s\n", title + 8);
+                std::printf("%s\n", stats);
             }
             lastStats = t;
             framesSinceStats = 0;

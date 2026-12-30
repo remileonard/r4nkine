@@ -89,11 +89,6 @@ float average(const std::deque<float> &v, size_t last) {
     return s / n;
 }
 
-std::string baseName(const std::string &p) {
-    size_t s = p.find_last_of("/\\");
-    return s == std::string::npos ? p : p.substr(s + 1);
-}
-
 void settingsPanel(App &app, ui::Context &g, float height) {
     g.beginPanel("settings", {0, 0, kLeftW, height}, "r4fly");
     render::Viewer &v = app.viewer;
@@ -103,6 +98,11 @@ void settingsPanel(App &app, ui::Context &g, float height) {
     Vec3 e = v.eye();
     g.message(fmt("X%.1f Y%.1f Z%.1f", e.x, e.y, e.z).append(fmt("  H %.0f P %.0f R %.0f", v.heading(), v.pitch(), v.roll())).c_str());
 
+#ifdef __APPLE__
+    if (g.button("Open...")) {
+        app.openRequest = true;
+    }
+#endif
     g.columns(2);
     if (g.button("Quit")) {
         app.quit = true;

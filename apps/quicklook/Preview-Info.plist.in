@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.remileonard.r4fly.preview</string>
+    <key>CFBundleName</key>
+    <string>R4nkine Preview</string>
+    <key>CFBundleDisplayName</key>
+    <string>R4nkine Preview</string>
+    <key>CFBundlePackageType</key>
+    <string>XPC!</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${PROJECT_VERSION}</string>
+    <key>CFBundleVersion</key>
+    <string>${PROJECT_VERSION}</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionPointIdentifier</key>
+        <string>com.apple.quicklook.preview</string>
+        <key>NSExtensionPrincipalClass</key>
+        <string>R4PreviewController</string>
+        <key>NSExtensionAttributes</key>
+        <dict>
+            <key>QLIsDataBasedPreview</key>
+            <false/>
+            <key>QLSupportsSearchableItems</key>
+            <false/>
+            <key>QLSupportedContentTypes</key>
+            <array>
+                <string>io.github.remileonard.r4nkine.openflight</string>
+                <string>io.github.remileonard.r4nkine.inventor</string>
+                <string>io.github.remileonard.r4nkine.superviewer</string>
+                <string>io.github.remileonard.r4nkine.dwb</string>
+                <string>io.github.remileonard.r4nkine.yaodl</string>
+                <string>io.github.remileonard.r4nkine.gset</string>
+                <string>io.github.remileonard.r4nkine.softimage</string>
+                <string>io.github.remileonard.r4nkine.3ds</string>
+                <string>io.github.remileonard.r4nkine.lightwave</string>
+                <string>io.github.remileonard.r4nkine.ac3d</string>
+                <string>io.github.remileonard.r4nkine.quake2</string>
+                <string>io.github.remileonard.r4nkine.dxf</string>
+                <string>com.autodesk.mac.fbx</string>
+                <string>org.khronos.collada.digital-asset-exchange</string>
+                <string>com.adobe.postscript-pfb-font</string>
+                <string>public.geometry-definition-format</string>
+                <string>public.standard-tesselated-geometry-format</string>
+                <string>public.polygon-file-format</string>
+            </array>
+        </dict>
+    </dict>
+</dict>
+</plist>

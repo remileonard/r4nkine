@@ -343,7 +343,7 @@ static std::string extensionOf(const std::string &path) {
 }
 
 std::vector<std::string> modelExtensions() {
-    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "iv", "gltf", "glb", "ad", "perfly"};
+    std::vector<std::string> own{"obj", "d", "ydl", "defs", "bin", "pfb", "dwb", "gset", "flt", "cflt", "sv", "iv", "gltf", "glb", "ad", "perfly", "hrc"};
     std::vector<std::string> all = own;
     for (const std::string &e : assimpExtensions()) {
         if (std::find(own.begin(), own.end(), e) == own.end()) {
@@ -384,6 +384,9 @@ std::shared_ptr<Model> loadModel(const std::string &path, std::string *error) {
     }
     if (ext == "iv") {
         return loadInventor(path, error);
+    }
+    if (ext == "hrc") {
+        return loadHRC(path, error);
     }
     if (ext == "ad") {
         return loadAircraft(path, error);

@@ -224,12 +224,165 @@ static void testLoaders(const std::string &dir) {
     CHECK(!assets::loadModel(dir + "/missing.obj", &err));
 }
 
+// a binary Softimage model of the version 2.1, 2.65 or 3.0: a null model with a material, then its two children, 10 up: a square
+// of 2 with two materials, and a triangle without a material, which takes the one of its parent
+static std::string hrcFile(float version) {
+    const bool old = version < 2.5f;
+    const bool recent = version > 2.9f;
+    std::string d("S\x80\xf6\x34", 4);
+    auto u16 = [&d](unsigned int v) {
+        d.push_back((char)(v >> 8));
+        d.push_back((char)v);
+    };
+    // a count or an index
+    auto number = [&](unsigned int v) {
+        if (!old) {
+            u16(0);
+        }
+        u16(v);
+    };
+    auto list = [&](std::initializer_list<float> values) {
+        for (float f : values) {
+            uint32_t bits;
+            std::memcpy(&bits, &f, 4);
+            u16(bits >> 16);
+            u16(bits & 0xffff);
+        }
+    };
+    auto fields = [&](unsigned int structure, std::initializer_list<unsigned int> ids) {
+        u16(structure);
+        u16((unsigned int)ids.size() + 1);
+        for (unsigned int id : ids) {
+            u16(id);
+        }
+        u16(0);
+    };
+    auto start = [&](const char *name, unsigned int type) {
+        d += name;
+        d.push_back('\0');
+        u16(type);
+    };
+    auto polygon = [&](std::initializer_list<unsigned int> corners, unsigned int material) {
+        u16((unsigned int)corners.size());
+        for (unsigned int c : corners) {
+            number(c);
+            if (recent) {
+                list({0, 0, 1, 0.5f, 0.5f});
+            }
+        }
+        u16(material);
+        if (recent) {
+            u16(0);
+        }
+    };
+    auto points = [&](std::initializer_list<Vec2> values) {
+        u16(0);
+        list({60});
+        number((unsigned int)values.size());
+        for (Vec2 p : values) {
+            list({p.x, p.y, 0});
+            u16(0);
+        }
+    };
+    auto end = [&](float up, std::initializer_list<float> diffuses) {
+        if (!old) {
+            u16(0xffff);
+        }
+        list({1, 1, 1, 0, 0, 0, 0, up, 0});
+        u16((unsigned int)diffuses.size());
+        u16(0);
+        for (float diffuse : diffuses) {
+            d += std::string("\x10\x33\0\0\4", 5);
+            d.append(old ? 0 : 6, '\0');
+            list({0.5f, 0.5f, 0.5f, diffuse, 0, 0, 0, 0, 0, 2, 0, 0, 1});
+            d.append(recent ? 55 : 8, '\0');
+        }
+        d.append(recent ? 26 : old ? 0 : 18, '\0');
+    };
+    list({version});
+    d.append(80, '\0');
+    d += "PROT";
+    if (old) {
+        fields(5, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11});
+        fields(8, {6, 2, 3, 4, 5});
+        fields(10, {2, 3});
+        fields(11, {1});
+        fields(13, {1, 2, 3, 4, 5, 6, 7, 13, 11, 16, 17});
+    } else if (recent) {
+        fields(5, {1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 14, 23, 10, 11});
+        fields(8, {6, 2, 7, 8, 9});
+        fields(10, {2, 3, 4});
+        fields(11, {3, 2, 4});
+        fields(13, {1, 2, 14, 15, 3, 4, 5, 6, 7, 13, 11, 16, 17, 18});
+    } else {
+        fields(5, {1, 2, 3, 12, 4, 5, 6, 7, 8, 9, 14, 10, 11});
+        fields(8, {6, 2, 7, 8, 9});
+        fields(10, {2, 3});
+        fields(11, {3});
+        fields(13, {1, 2, 14, 15, 3, 4, 5, 6, 7, 13, 11, 16, 17});
+    }
+    u16(0);
+    d += "HRCH";
+    start("root", 0);
+    end(10, {0.5f});
+    u16(1);
+    start("square", 4);
+    points({Vec2(0, 0), Vec2(2, 0), Vec2(2, 2), Vec2(0, 2)});
+    number(2);
+    polygon({0, 1, 2}, 0);
+    polygon({0, 2, 3}, 1);
+    number(0);
+    end(0, {0.25f, 0.75f});
+    u16(0);
+    u16(1);
+    start("triangle", 4);
+    points({Vec2(0, 0), Vec2(1, 0), Vec2(1, 1)});
+    number(1);
+    polygon({0, 1, 2}, 0xffff);
+    number(0);
+    end(0, {});
+    u16(0);
+    u16(0);
+    u16(0);
+    return d;
+}
+
+static void testHrc() {
+    const std::string path = "r4_test.hrc";
+    std::string err;
+    for (float version : {2.1f, 2.65f, 3.0f}) {
+        const std::string d = hrcFile(version);
+        std::ofstream(path, std::ios::binary) << d;
+        auto m = assets::loadModel(path, &err);
+        CHECK(m != nullptr);
+        if (!m) {
+            std::printf("  %s\n", err.c_str());
+            continue;
+        }
+        CHECK(m->nodes.size() == 4 && m->nodes[1].children.size() == 2 && m->nodes[2].name == "square");
+        CHECK(m->meshes.size() == 3 && m->materials.size() == 3);
+        CHECK(near(m->materials[m->meshes[1].material].diffuse.x, 0.75f) && near(m->materials[m->meshes[2].material].diffuse.x, 0.5f));
+        // Y up turned to Z up
+        const Box b = m->bounds();
+        CHECK(near(b.min, {0, 0, 10}) && near(b.max, {2, 0, 12}));
+        // cut at any place: refused, no crash
+        bool refused = true;
+        for (size_t n = 0; n < d.size(); n += 7) {
+            std::ofstream(path, std::ios::binary) << d.substr(0, n);
+            refused = refused && !assets::loadModel(path, &err);
+        }
+        CHECK(refused);
+    }
+    std::remove(path.c_str());
+}
+
 // the loaders of the old formats, on the small files of tests/data
 static void testLegacyFormats(const std::string &dir) {
     std::string err;
     auto ext = assets::modelExtensions();
     // the 12 formats of R4nkine first, then those of Assimp when it is there
     CHECK(ext.size() >= 14 && ext[0] == "obj" && ext[9] == "cflt" && ext[10] == "sv" && ext[11] == "iv" && ext[13] == "glb");
+    testHrc();
 
     auto d = assets::loadModel(dir + "/plane.d", &err);
     CHECK(d != nullptr);
@@ -596,6 +749,57 @@ static void testPlacements() {
     CHECK(inst.count() == 2);
 }
 
+static std::string chunk3ds(unsigned int id, const std::string &data) {
+    const uint32_t size = (uint32_t)data.size() + 6;
+    std::string c;
+    for (uint32_t v : {id & 0xff, id >> 8, size & 0xff, size >> 8 & 0xff, size >> 16 & 0xff, size >> 24}) {
+        c.push_back((char)v);
+    }
+    return c + data;
+}
+
+// a triangle in a 3DS file: as it is, with zeros at the end, and after a transfer in text mode (CR LF for each LF and each CR)
+static void testRepair3ds() {
+    std::string points("\3\0", 2);
+    for (float f : {0.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f, 0.0f, 10.0f, 0.0f}) {
+        points.append(reinterpret_cast<const char *>(&f), 4);
+    }
+    const std::string faces("\1\0\0\0\1\0\2\0\0\0", 10);
+    const std::string mesh = chunk3ds(0x4100, chunk3ds(0x4110, points) + chunk3ds(0x4120, faces));
+    const std::string object = chunk3ds(0x4000, std::string("tri\0", 4) + mesh);
+    // 13, a CR: the size of the chunk of the name
+    const std::string material = chunk3ds(0xAFFF, chunk3ds(0xA000, std::string("yellow\0", 7)));
+    // the size of the version chunk, 10, is a LF
+    const std::string good = chunk3ds(0x4D4D, chunk3ds(0x0002, std::string("\3\0\0\0", 4)) + chunk3ds(0x3D3D, material + object));
+    const std::string padded = good + std::string(7, '\0');
+    auto textMode = [](const std::string &data) {
+        std::string out;
+        for (char c : data) {
+            if (c == '\n' || c == '\r') {
+                out += "\r\n";
+            } else {
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+    std::string cut = textMode(good);
+    cut.resize(cut.size() - 4);
+    const std::string path = "r4_test_repair.3ds";
+    auto load = [&path](const std::string &data) {
+        std::ofstream(path, std::ios::binary) << data;
+        std::string err;
+        auto m = assets::loadModel(path, &err);
+        return m && m->meshes.size() == 1 && m->meshes[0].indices.size() == 3 && near(m->bounds().max.x, 10.0f);
+    };
+    CHECK(load(good));
+    CHECK(load(padded));
+    CHECK(load(textMode(good)));
+    CHECK(load(textMode(padded)));
+    CHECK(!load(cut));
+    std::remove(path.c_str());
+}
+
 // the other formats, when R4nkine is built with Assimp
 static void testAssimp(const std::string &dir) {
     std::vector<std::string> ext = assets::assimpExtensions();
@@ -605,6 +809,7 @@ static void testAssimp(const std::string &dir) {
         return;
     }
     CHECK(std::find(ext.begin(), ext.end(), "fbx") != ext.end());
+    testRepair3ds();
     // the same texture coordinates as the loaders of R4nkine, for a format with v from the bottom (OBJ) and one with v from
     // the top (glTF)
     for (const char *file : {"/quad.obj", "/tri.gltf"}) {

@@ -728,6 +728,7 @@ R4nkine has loaders for these formats:
 | Compressed OpenFlight of the SGI demos | `.cflt` | `loadFLT` |
 | SuperViewer of SGI | `.sv` | `loadSV` |
 | Open Inventor | `.iv` | `loadInventor` |
+| Softimage 3D, binary | `.hrc` | `loadHRC` |
 | Line drawings | `.gset` | `loadGSet` |
 | glTF 2.0 | `.gltf`, `.glb` | `loadGLTF` |
 | Aircraft files of the SGI flight demos | `.ad` | `loadAircraft` |
@@ -1528,7 +1529,11 @@ The viewer r4fly opens models and shows them. It has panels for the camera, the 
 
 ### 15.1 Start
 
-Start r4fly with one or more files. Each file is loaded under one root.
+Start r4fly with one or more files. Each file is loaded under one root. Without a file, r4fly shows an empty window.
+
+To open other files, drop them on the window. They replace the scene. Files that you drop together make one scene. If r4fly cannot read a file, the scene stays and the left panel shows the reason. A `.path` file alone adds its tour to the scene.
+
+On macOS, you can also use **File > Open** (Cmd + O) or the button **Open...** of the left panel. R4fly.app also opens the files from the Finder. Refer to `apps/quicklook/README.md`.
 
 ```
 r4fly model.obj other.obj
@@ -1604,7 +1609,7 @@ The left panel has these sections:
 - **Optimisations** sets the sort by state, the instancing and the vertical sync.
 - **Post Process** sets the effects of the frame.
 
-The check box **Stats** shows the panel of the statistics. The panel shows the frame rate and the times of the last frames.
+At the start, the panels of the scene graph and of the statistics are hidden. The check box **Scene Graph** of the left panel shows the scene graph. The check box **Stats** shows the panel of the statistics. The panel shows the frame rate and the times of the last frames.
 
 ---
 

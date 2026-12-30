@@ -222,6 +222,8 @@ private:
         gpu::BufferHandle placements;
         Mat4 local;
         Vec4 up;
+        // the largest scale of the placements
+        float placementScale = 1;
         uint32_t drawOffset = 0;
         // the first of its matrices in the buffer of the frame
         uint32_t offset = 0;
@@ -288,6 +290,11 @@ private:
     std::vector<std::pair<int, Mat4>> instanceScratch_;
     gpu::ShaderHandle shadowShader_;
     gpu::PipelineHandle shadowPipeline_;
+    // the same for the placements of the static instancers, and for those cut out by the alpha of their texture
+    gpu::ShaderHandle placementShadowShader_;
+    gpu::PipelineHandle placementShadowPipeline_;
+    gpu::ShaderHandle placementCutoutShadowShader_;
+    gpu::PipelineHandle placementCutoutShadowPipeline_;
     gpu::RenderTargetHandle shadowMap_;
     // the side of a tile, the tiles of the map
     int shadowMapSize_ = 0;

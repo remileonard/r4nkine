@@ -34,6 +34,7 @@ of that era. The design is in [docs/DESIGN.md](docs/DESIGN.md). The programmer's
   | line drawings | `.gset` | the head-up display of Mekton |
   | SuperViewer | `.sv` | the Flintstones car of the data of Performer, the X-29 (materials, textures, concave polygons, transparency) |
   | Open Inventor | `.iv` | ASCII and binary, 1.0 to 2.1 (VertexProperty, NURBS surfaces and curves, planar texture coordinates): separators, DEF/USE, transforms, materials and bindings, the primitives, face, strip, line and point sets, textures; the engines Rotor, Pendulum and Shuttle move in r4fly |
+  | Softimage 3D | `.hrc` | the binary models: polygon meshes, materials, hierarchy (no patches, splines or textures) |
   | glTF 2.0 | `.gltf`, `.glb` | today's assets (cgltf) |
   | the others | `.fbx`, `.dae`, `.3ds`, `.lwo`, `.ply`, `.stl`, `.x`, `.blend`, `.ac`, `.md2`... | every format of [Assimp](https://github.com/assimp/assimp) that R4nkine does not read itself (`assimp` feature) |
 
@@ -202,6 +203,10 @@ Without the viewer (and without SDL2), add `-DR4_BUILD_APPS=OFF`: the
 out/build/linux/r4fly model.obj other.obj
 out/build/linux/r4fly -F pftown:pftexture:pfmodel pftown/town.flt
 ```
+
+On macOS, `-DR4_BUILD_MAC_APP=ON` makes `R4fly.app`: r4fly for the Finder,
+with a Quick Look preview of the models
+([apps/quicklook/README.md](apps/quicklook/README.md)).
 
 ## Examples
 
