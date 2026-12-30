@@ -103,9 +103,6 @@ void settingsPanel(App &app, ui::Context &g, float height) {
         app.openRequest = true;
     }
 #endif
-    if (app.files.empty()) {
-        g.message("Drop a model on the window.");
-    }
     g.columns(2);
     if (g.button("Quit")) {
         app.quit = true;
